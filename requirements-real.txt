@@ -1,0 +1,8 @@
+-r requirements.txt
+# CPU-safe defaults. For NVIDIA CUDA on Windows, install matching torch/torchvision CUDA wheels per README.md.
+torch
+transformers
+sentencepiece
+ultralytics
+insightface
+onnxruntime        # replace with onnxruntime-gpu[cuda,cudnn] for CUDA

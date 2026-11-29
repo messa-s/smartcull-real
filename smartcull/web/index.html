@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartCull AI</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">SmartCull AI</div>
+  <nav class="stepper" id="stepper">
+    <button data-step="import">1 Import</button>
+    <button data-step="analyze">2 Analyze</button>
+    <button data-step="review">3 Review</button>
+    <button data-step="export">4 Export</button>
+  </nav>
+  <div class="top-actions">
+    <span class="note">Originals are never changed</span>
+    <button class="btn theme-toggle" id="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false">Dark mode</button>
+  </div>
+</header>
+
+<main id="app">
+  <!-- 1 IMPORT -->
+  <section id="screen-import" class="screen import">
+    <div class="dropzone" id="dropzone">
+      <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
+      <h2>Drag and drop photos and videos here</h2>
+      <p class="muted">or choose where your media lives</p>
+      <div class="row">
+        <button class="btn primary" id="btn-open-folder">Open folder...</button>
+        <button class="btn" id="btn-select-files">Select files...</button>
+        <input type="file" id="file-input" multiple hidden accept="image/*,video/*,.mkv,.avi,.m4v,.mov,.webp,.tif,.tiff">
+      </div>
+      <p class="hint">JPG, PNG, WEBP, TIFF · MP4, MOV, MKV, AVI. Corrupted or unsupported files (RAW, HEIC) are skipped and listed in a report.</p>
+      <p class="hint small">Dropped files are copied into SmartCull's own import folder. Use “Open folder...” to analyse a folder in place.</p>
+    </div>
+    <aside class="side">
+      <div class="card"><h4>RECENT FOLDERS</h4><div id="recent-list" class="recent"></div></div>
+      <div class="card">
+        <h4>ANALYSIS OPTIONS</h4>
+        <label class="check"><input type="checkbox" id="opt-quality" checked> Quality (sharpness, exposure, stability)</label>
+        <label class="check"><input type="checkbox" id="opt-dups" checked> Duplicates and near-duplicates</label>
+        <label class="check"><input type="checkbox" id="opt-faces" checked> Faces, closed eyes, people count</label>
+        <label class="check"><input type="checkbox" id="opt-text" checked> Index for text search</label>
+        <label class="lbl">Video frame sampling</label>
+        <select id="opt-fps">
+          <option value="2">Every 0.5 seconds</option>
+          <option value="1">Every second</option>
+          <option value="0.5" selected>Every 2 seconds</option>
+          <option value="0.2">Every 5 seconds</option>
+        </select>
+        <label class="check"><input type="checkbox" id="opt-gpu"> Use GPU if available</label>
+      </div>
+    </aside>
+  </section>
+
+  <!-- 2 ANALYZE -->
+  <section id="screen-analyze" class="screen center-screen hidden">
+    <div class="card big">
+      <h2 id="an-title">Analyzing your media</h2>
+      <p class="muted" id="an-sub">Optional quality checks, duplicates, faces and the search index are computed once and cached.</p>
+      <div class="progress"><i id="an-bar"></i></div>
+      <div class="an-row"><span id="an-count">0 / 0</span><span id="an-pct">0%</span></div>
+      <p class="muted" id="an-file"></p>
+      <p class="muted small" id="an-time"></p>
+      <div class="row"><button class="btn" id="an-cancel">Cancel</button><button class="btn hidden" id="an-back">Back to import</button></div>
+    </div>
+  </section>
+
+  <!-- 3 REVIEW (photos + videos) -->
+  <section id="screen-review" class="screen review hidden">
+    <aside class="sidebar">
+      <h4>LIBRARY</h4>
+      <nav class="lib" id="lib-nav"></nav>
+      <h4>FILTERS</h4>
+      <label class="check"><input type="checkbox" id="f-blurry"> Hide blurry</label>
+      <label class="check"><input type="checkbox" id="f-eyes"> Hide closed eyes</label>
+      <label class="check"><input type="checkbox" id="f-exp"> Hide over/underexposed</label>
+      <label class="lbl">Number of people</label>
+      <select id="f-people"><option value="any">Any</option><option value="0">None</option><option value="1">1 person</option><option value="2">2 people</option><option value="3-5">3-5 people</option><option value="6+">6 or more</option></select>
+      <label class="lbl">Exposure</label>
+      <select id="f-exposure"><option value="any">Any</option><option value="normal">Well exposed</option><option value="under">Underexposed</option><option value="over">Overexposed</option></select>
+      <label class="lbl">Angle / opacity</label>
+      <select id="f-angle"><option value="any">Any</option><option value="frontal">Facing the camera</option><option value="side">Side profile</option><option value="up_down">Looking up / down</option><option value="low_angle">Low-angle shot</option><option value="high_angle">High-angle shot</option><option value="top_down">Top-down shot</option><option value="hazy">Hazy / low contrast</option></select>
+      <label class="lbl">Sort by</label>
+      <select id="f-sort"><option value="name">File name</option><option value="score">Best score first</option><option value="score_asc">Worst score first</option></select>
+      <h4>FIND A PERSON</h4>
+      <button class="btn wide" id="btn-ref">Upload reference photo...</button>
+      <input type="file" id="ref-input" accept="image/*" hidden>
+      <div id="ref-chip" class="chip hidden"></div>
+    </aside>
+
+    <section class="centercol">
+      <div class="searchrow">
+        <input id="q" type="text" placeholder="Describe what you want, e.g. bride laughing outdoors">
+        <button class="btn primary" id="btn-search">Search</button>
+      </div>
+      <div id="search-chip" class="chip hidden"></div>
+      <div id="moments-panel" class="panel hidden">
+        <div class="panel-head"><h4>RETRIEVED VIDEO MOMENTS</h4><button class="btn" id="btn-open-video">Open in video view</button></div>
+        <div class="moment-cards" id="moment-cards"></div>
+      </div>
+      <div id="grid" class="grid"></div>
+      <div id="grid-empty" class="empty hidden"></div>
+      <div id="sentinel" style="height:1px"></div>
+    </section>
+
+    <aside class="detail" id="detail"></aside>
+  </section>
+
+  <!-- 3b VIDEO MOMENT VIEW -->
+  <section id="screen-video" class="screen vview hidden">
+    <div class="vleft">
+      <div class="searchrow">
+        <button class="btn" id="v-back">&larr; Back to review</button>
+        <input id="v-query" type="text" placeholder="Describe a moment, e.g. bouquet toss">
+        <button class="btn primary" id="v-find">Find moment</button>
+      </div>
+      <div class="vplayer" id="vplayer">
+        <video id="v-video" preload="metadata" playsinline></video>
+        <button class="playbtn" id="v-play" aria-label="Play"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
+        <div class="vlabel" id="v-label"></div>
+      </div>
+      <div class="card tl">
+        <h4>TIMELINE · SAMPLED FRAMES</h4>
+        <div class="tl-bar" id="tl-bar"></div>
+        <div class="tl-axis"><span id="tl-start">0:00</span><span id="tl-best"></span><span id="tl-end"></span></div>
+        <div class="legend"><span class="g">■ Usable</span><span class="a">■ Shaky</span><span class="r">■ Blurred / black</span></div>
+      </div>
+    </div>
+    <aside class="vright card">
+      <h4>MOMENT RESULTS</h4>
+      <div id="v-moments" class="vlist"></div>
+      <h4>VIDEO TIMESTAMPS</h4>
+      <div id="v-spans" class="spans"></div>
+      <h4>CLIP HEALTH</h4>
+      <div id="v-health"></div>
+      <div class="d-actions"><button class="btn primary" id="v-keep">Keep segment</button><button class="btn" id="v-reject">Reject</button></div>
+    </aside>
+  </section>
+
+  <!-- 4 EXPORT -->
+  <section id="screen-export" class="screen center-screen hidden">
+    <div class="card big" style="width:640px">
+      <h2>Export</h2>
+      <p class="muted" id="ex-sub"></p>
+      <div id="ex-summary" class="ex-summary"></div>
+      <label class="lbl">Export folder</label>
+      <div class="row nowrap"><input id="ex-dir" type="text" placeholder="/path/to/Exports/Wedding_Day1_Selects"><button class="btn" id="ex-browse">Browse...</button></div>
+      <label class="lbl">Subfolder name (optional)</label>
+      <input id="ex-sub-name" type="text" placeholder="e.g. Selects">
+      <label class="check"><input type="checkbox" id="ex-reencode" checked> Re-encode clips (frame-accurate; off = fast copy, snaps to keyframes)</label>
+      <div class="row"><button class="btn primary" id="ex-go">Export to folders</button><button class="btn" id="ex-back">Back to review</button></div>
+      <div class="progress hidden" id="ex-progress"><i id="ex-bar"></i></div>
+      <p class="muted" id="ex-status"></p>
+      <div class="row"><button class="btn hidden" id="ex-open">Open export folder</button></div>
+    </div>
+  </section>
+</main>
+
+<footer class="bottombar" id="bar-import">
+  <span class="muted" id="import-status">No media loaded yet</span>
+  <div class="row"><button class="btn hidden" id="btn-goto-review">Review results</button><button class="btn primary" id="btn-start" disabled>Start analysis</button></div>
+</footer>
+<footer class="bottombar hidden" id="bar-review">
+  <span id="keep-count"><b>0</b> selected for export</span>
+  <div class="row nowrap grow-end">
+    <span class="muted">Export folder</span>
+    <input id="bar-dir" type="text" placeholder="/path/to/export">
+    <button class="btn" id="bar-browse">Browse...</button>
+    <button class="btn primary" id="bar-export">Export to folders</button>
+  </div>
+</footer>
+
+<div id="modal" class="modal hidden"></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
