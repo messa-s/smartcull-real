@@ -81,10 +81,10 @@ function runDependencyInstall(python, target, backendDir) {
   });
 }
 
-function verifyInstalledDependencies(python, target, backendDir) {
+function hasInstalledDependencies(python, target, backendDir) {
   return new Promise((resolve, reject) => {
     const proc = spawn(python, [
-      "-c", "import onnxruntime, torch; assert torch.version.cuda, 'CUDA-enabled PyTorch was not installed'",
+      "-c", "import cv2, fastapi, httpx, insightface, multipart, numpy, onnxruntime, PIL, pydantic, sentencepiece, torch, transformers, ultralytics, uvicorn; from importlib.metadata import version; assert torch.version.cuda; version('onnxruntime-gpu')",
     ], {
       cwd: backendDir,
       env: { ...process.env, PYTHONPATH: [target, backendDir].join(path.delimiter) },
@@ -96,8 +96,7 @@ function verifyInstalledDependencies(python, target, backendDir) {
     proc.stderr.on("data", (chunk) => { output = `${output}${chunk}`.slice(-3000); });
     proc.on("error", reject);
     proc.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`Installed GPU libraries could not be imported (exit code ${code}).\n\n${output}`));
+      resolve(code === 0);
     });
   });
 }
@@ -109,6 +108,13 @@ async function ensurePackagedDependencies() {
   const marker = path.join(target, "smartcull-dependencies-installed.json");
   if (fs.existsSync(marker)) return true;
   if (!fs.existsSync(python)) throw new Error(`Bundled Python runtime is missing: ${python}`);
+
+  if (await hasInstalledDependencies(python, target, backendDir)) {
+    fs.mkdirSync(target, { recursive: true });
+    fs.writeFileSync(marker, JSON.stringify({ installedAt: new Date().toISOString(), source: "bundled" }, null, 2));
+    console.log("FIRST_LAUNCH_DEPENDENCIES_PRESENT=true");
+    return true;
+  }
 
   const testAccept = process.env.SMARTCULL_TEST_ACCEPT_DEPENDENCY_PROMPT === "1";
   console.log("FIRST_LAUNCH_DEPENDENCY_PROMPT=shown");
@@ -127,7 +133,9 @@ async function ensurePackagedDependencies() {
   fs.mkdirSync(target, { recursive: true });
   setStartupStatus("Downloading and installing GPU-enabled AI libraries…");
   await runDependencyInstall(python, target, backendDir);
-  await verifyInstalledDependencies(python, target, backendDir);
+  if (!(await hasInstalledDependencies(python, target, backendDir))) {
+    throw new Error("The GPU-enabled AI libraries were installed but could not be imported by bundled Python.");
+  }
   fs.writeFileSync(marker, JSON.stringify({ installedAt: new Date().toISOString() }, null, 2));
   console.log("FIRST_LAUNCH_DEPENDENCIES_INSTALLED=true");
   return true;
