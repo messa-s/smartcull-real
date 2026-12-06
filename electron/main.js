@@ -50,7 +50,7 @@ function runDependencyInstall(python, target, backendDir) {
   const requirements = path.join(backendDir, "requirements-real.txt");
   return new Promise((resolve, reject) => {
     const proc = spawn(python, [
-      "-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "--prefer-binary",
+      "-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "--ignore-installed", "--prefer-binary",
       "--target", target, "-r", requirements,
     ], {
       cwd: backendDir,
@@ -72,8 +72,32 @@ function runDependencyInstall(python, target, backendDir) {
     proc.stderr.on("data", capture);
     proc.on("error", reject);
     proc.on("close", (code) => {
-      if (code === 0) resolve();
+      if (code === 0) {
+        console.log("FIRST_LAUNCH_PIP_EXIT=0");
+        resolve();
+      }
       else reject(new Error(`Dependency installation failed with exit code ${code}.\n\n${tail}`));
+    });
+  });
+}
+
+function verifyInstalledDependencies(python, target, backendDir) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(python, [
+      "-c", "import onnxruntime, torch; assert torch.version.cuda, 'CUDA-enabled PyTorch was not installed'",
+    ], {
+      cwd: backendDir,
+      env: { ...process.env, PYTHONPATH: [target, backendDir].join(path.delimiter) },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let output = "";
+    proc.stdout.on("data", (chunk) => { output = `${output}${chunk}`.slice(-3000); });
+    proc.stderr.on("data", (chunk) => { output = `${output}${chunk}`.slice(-3000); });
+    proc.on("error", reject);
+    proc.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Installed GPU libraries could not be imported (exit code ${code}).\n\n${output}`));
     });
   });
 }
@@ -103,6 +127,7 @@ async function ensurePackagedDependencies() {
   fs.mkdirSync(target, { recursive: true });
   setStartupStatus("Downloading and installing GPU-enabled AI libraries…");
   await runDependencyInstall(python, target, backendDir);
+  await verifyInstalledDependencies(python, target, backendDir);
   fs.writeFileSync(marker, JSON.stringify({ installedAt: new Date().toISOString() }, null, 2));
   console.log("FIRST_LAUNCH_DEPENDENCIES_INSTALLED=true");
   return true;
