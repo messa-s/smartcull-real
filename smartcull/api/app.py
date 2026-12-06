@@ -128,11 +128,11 @@ def create_app(engine: Engine | None = None) -> FastAPI:
     # ---------------------------------------------------------------- media
     @app.get("/api/thumb/{key}")
     def thumb(key: str, size: int = Query(240, ge=64, le=1600)):
-        return Response(eng.thumb(key, size), media_type=JPEG, headers={"Cache-Control": "max-age=3600"})
+        return Response(eng.thumb(key, size), media_type=JPEG, headers={"Cache-Control": "public, max-age=86400, immutable"})
 
     @app.get("/api/frame/{video_id}")
     def frame(video_id: str, t: float = 0.0, size: int = Query(360, ge=64, le=1600)):
-        return Response(eng.frame(video_id, t, size), media_type=JPEG, headers={"Cache-Control": "max-age=3600"})
+        return Response(eng.frame(video_id, t, size), media_type=JPEG, headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/api/media/{item_id}")
     def media_file(item_id: str):

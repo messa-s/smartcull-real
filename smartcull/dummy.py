@@ -77,6 +77,7 @@ class DummyEngine(Engine):
         self.videos: VideoLibrary | None = None
         self.analyzed = False
         self.folder = ""
+        self.generation = 0
 
     # ---------------------------------------------------------------- fabricate
     def _ensure_media(self) -> None:
@@ -154,6 +155,7 @@ class DummyEngine(Engine):
         self._ensure_media()
         self.analyzed = False
         self.photos = self.videos = None
+        self.generation += 1
         return S.OpenResult(folder=folder, photos=N_PHOTOS, videos=N_VIDEOS,
                             skipped=[S.SkippedFile(path=f"{folder}/broken.jpg", reason="corrupted image (dummy)")])
 
@@ -166,10 +168,11 @@ class DummyEngine(Engine):
             time.sleep(0.04)
         self._fabricate()
         self.analyzed = True
+        self.generation += 1
         return dict(analyzed=total, failed=[])
 
     def rebuild(self) -> None:
-        pass
+        self.generation += 1
 
     def summary(self) -> S.Summary:
         s = S.Summary(folder=self.folder or None, photos=len(self.photo_paths), videos=len(self.video_paths), backend=self.name)

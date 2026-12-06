@@ -2,8 +2,10 @@
 SigLIP (text-image), DINOv2 (object instances). Nothing is imported until first use."""
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from functools import cached_property
+import threading
 
 import numpy as np
 
@@ -41,6 +43,10 @@ class Models:
         self.use_gpu = use_gpu
         self.device = "cuda" if use_gpu and torch.cuda.is_available() else "cpu"
         self.yolo_device = 0 if self.device == "cuda" else "cpu"
+        if self.device == "cuda":
+            torch.backends.cudnn.benchmark = True
+        self._text_cache: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._text_lock = threading.Lock()
         log.info("Model device: %s%s", self.device, "" if self.device == "cuda" or not use_gpu else " (GPU requested but CUDA is not available)")
 
     # ---- loaders -------------------------------------------------------------
@@ -107,20 +113,47 @@ class Models:
             return np.zeros((0, self.emb_dim), "float32")
         m, proc = self.siglip
         out = []
-        with torch.no_grad():
-            for i in range(0, len(pils), bs):
-                x = proc(images=pils[i:i + bs], return_tensors="pt").to(self.device)
-                f = torch.nn.functional.normalize(self._t(m.get_image_features(**x)), dim=-1)
-                out.append(f.cpu().numpy())
+        with torch.inference_mode():
+            if self.device == "cuda":
+                with torch.amp.autocast("cuda", dtype=torch.float16):
+                    for i in range(0, len(pils), bs):
+                        x = proc(images=pils[i:i + bs], return_tensors="pt").to(self.device)
+                        f = torch.nn.functional.normalize(self._t(m.get_image_features(**x)).float(), dim=-1)
+                        out.append(f.cpu().numpy())
+            else:
+                for i in range(0, len(pils), bs):
+                    x = proc(images=pils[i:i + bs], return_tensors="pt").to(self.device)
+                    f = torch.nn.functional.normalize(self._t(m.get_image_features(**x)), dim=-1)
+                    out.append(f.cpu().numpy())
         return np.concatenate(out).astype("float32")
 
     def embed_text(self, texts: list[str]) -> np.ndarray:
-        torch = self.torch
-        m, proc = self.siglip
-        with torch.no_grad():
-            x = proc(text=texts, padding="max_length", max_length=64, truncation=True, return_tensors="pt").to(self.device)
-            f = torch.nn.functional.normalize(self._t(m.get_text_features(**x)), dim=-1)
-        return f.cpu().numpy().astype("float32")
+        if not texts:
+            return np.zeros((0, self.emb_dim), "float32")
+        cached: dict[str, np.ndarray] = {}
+        missing: list[str] = []
+        with self._text_lock:
+            for t in texts:
+                v = self._text_cache.get(t)
+                if v is not None:
+                    self._text_cache.move_to_end(t)
+                    cached[t] = v
+                elif t not in missing:
+                    missing.append(t)
+        if missing:
+            torch = self.torch
+            m, proc = self.siglip
+            with torch.inference_mode():
+                x = proc(text=missing, padding="max_length", max_length=64, truncation=True, return_tensors="pt").to(self.device)
+                f = torch.nn.functional.normalize(self._t(m.get_text_features(**x)), dim=-1).cpu().numpy().astype("float32")
+            with self._text_lock:
+                for t, vec in zip(missing, f):
+                    self._text_cache[t] = vec
+                    self._text_cache.move_to_end(t)
+                    cached[t] = vec
+                while len(self._text_cache) > 512:
+                    self._text_cache.popitem(last=False)
+        return np.stack([cached[t] for t in texts]).astype("float32")
 
     def calibrate(self, cos) -> np.ndarray:
         """SigLIP cosine -> real match probability (sigmoid(scale*cos + bias))."""
@@ -139,7 +172,7 @@ class Models:
         m, proc = self.dino
         dt = torch.float16 if self.device == "cuda" else torch.float32
         outs = []
-        with torch.no_grad():
+        with torch.inference_mode():
             for i in range(0, len(crops_bgr), chunk):
                 rgb = [cv2.cvtColor(c, cv2.COLOR_BGR2RGB) for c in crops_bgr[i:i + chunk]]
                 inp = proc(images=rgb, return_tensors="pt")

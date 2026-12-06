@@ -79,7 +79,9 @@ function modal(html) { const m = $("#modal"); m.innerHTML = html; m.classList.re
 function closeModal() { $("#modal").classList.add("hidden"); $("#modal").innerHTML = ""; }
 $("#modal").addEventListener("mousedown", e => { if (e.target.id === "modal") closeModal(); });
 
-function pickFolder({ title = "Choose a folder", start = "", create = false } = {}) {
+const desktop = window.smartcullDesktop || null;
+async function pickFolder({ title = "Choose a folder", start = "", create = false } = {}) {
+  if (desktop?.pickFolder) return desktop.pickFolder({ title, defaultPath: start, create });
   return new Promise(resolve => {
     let cur = start;
     const m = modal(`<div class="dialog"><header>${esc(title)}</header><div class="body">
@@ -134,6 +136,7 @@ $("#recent-list").addEventListener("click", e => { const b = e.target.closest("b
 const openFolder = guard(async path => {
   $("#import-status").textContent = "Scanning and validating files…";
   S.loaded = await api("/api/library/open", { json: { folder: path } });
+  S.videoCache = {};
   await refreshCounts();
   renderImportStatus(); loadRecent(); updateStepper();
   if (S.counts.analyzed) toast("Folder already analysed - results reused from the cache.");
@@ -161,7 +164,15 @@ async function collectDropped(dt) {
 const dz = $("#dropzone");
 ["dragenter", "dragover"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("over"); }));
 ["dragleave", "drop"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("over"); }));
-dz.addEventListener("drop", guard(async e => { const { files, folderName } = await collectDropped(e.dataTransfer); await uploadAndOpen(files, folderName || "dropped-files-" + Date.now()); }));
+dz.addEventListener("drop", guard(async e => {
+  const droppedPaths = desktop?.getDroppedPaths ? desktop.getDroppedPaths(e.dataTransfer.files).filter(Boolean) : [];
+  if (droppedPaths.length === 1 && desktop?.statPaths) {
+    const stats = await desktop.statPaths(droppedPaths);
+    if (stats[0]?.isDirectory) return openFolder(stats[0].path);
+  }
+  const { files, folderName } = await collectDropped(e.dataTransfer);
+  await uploadAndOpen(files, folderName || "dropped-files-" + Date.now());
+}));
 
 async function uploadAndOpen(files, session) {
   const media = files.filter(f => MEDIA_RE.test(f.file.name));
@@ -216,6 +227,7 @@ async function pollJob() {
     $("#an-file").textContent = j.message || ""; $("#an-time").textContent = `Elapsed ${fmt((Date.now() - t0) / 1000)}`;
     if (j.state !== "running") {
       const job = j; S.job = null;
+      S.videoCache = {};
       await refreshCounts();
       if (job.state === "done") {
         const failures = job.result?.failed || [];
@@ -277,7 +289,7 @@ function tileHtml(t) {
   const badge = t.kind === "video" ? `<span class="badge b-teal">${esc(t.badge)}</span>` : `<span class="badge ${scoreCls(t.score)}">${esc(t.badge)}</span>`;
   const mark = t.status === "keep" ? '<span class="mark">&#10003;</span>' : '<span class="mark x">&#10005;</span>';
   return `<div class="tile ${t.status === "reject" ? "rej" : ""} ${t.id === S.selected ? "sel" : ""}" data-id="${esc(t.id)}" tabindex="-1">
-    <img loading="lazy" src="/api/thumb/${esc(t.id)}?size=360" alt="">${badge}${mark}<span class="lbl-chip tone-${t.tone}">${esc(t.label)}</span></div>`;
+    <img loading="lazy" decoding="async" src="/api/thumb/${esc(t.id)}?size=360" alt="">${badge}${mark}<span class="lbl-chip tone-${t.tone}">${esc(t.label)}</span></div>`;
 }
 const byId = id => S.tiles.find(t => t.id === id);
 function select(id, scroll = false) {
@@ -311,7 +323,14 @@ const decide = guard(async (id, state) => {
   const t = byId(id); if (!t) return;
   t.status = state; t.decided = true;
   const el = $(`.tile[data-id="${CSS.escape(id)}"]`);
-  if (el) { el.outerHTML = tileHtml(t); }
+  if (el) {
+    el.classList.toggle("rej", state === "reject");
+    const mk = $(".mark", el);
+    if (mk) {
+      mk.classList.toggle("x", state === "reject");
+      mk.innerHTML = state === "reject" ? "&#10005;" : "&#10003;";
+    }
+  }
   renderDetail();
   await api("/api/review/decide", { json: { ids: [id], state } });
   const c = await api("/api/review/counts"); S.counts = c; renderBar(); renderSidebar();
@@ -363,7 +382,7 @@ function renderMoments() {
   const p = $("#moments-panel");
   p.classList.toggle("hidden", !S.moments.length);
   $("#moment-cards").innerHTML = S.moments.map((m, i) => `<div class="mcard ${i === S.selMoment ? "sel" : ""}" data-i="${i}">
-    <div class="mthumb-wrap"><img class="mthumb" src="/api/frame/${encodeURIComponent(m.video_id)}?${q({ t: m.peak_t, size: 480 })}" alt="" loading="lazy"><span class="mthumb-time">${fmt(m.peak_t)}</span></div>
+    <div class="mthumb-wrap"><img class="mthumb" loading="lazy" decoding="async" src="/api/frame/${encodeURIComponent(m.video_id)}?${q({ t: m.peak_t, size: 480 })}" alt=""><span class="mthumb-time">${fmt(m.peak_t)}</span></div>
     <div class="mcard-info"><b>${fmt(m.start)} – ${fmt(m.end)} · ${Math.round(m.score * 100)}%</b><span title="${esc(m.video)}">${esc(m.video)}</span></div>
   </div>`).join("");
 }
@@ -374,8 +393,12 @@ $("#btn-open-video").onclick = () => { const m = S.moments[S.selMoment]; if (m) 
 const vid = $("#v-video");
 let playRange = null;
 const openVideo = guard(async (id, moment = null) => {
-  const d = await api("/api/videos/" + id);
-  S.kept = await api("/api/review/clips");
+  S.videoCache = S.videoCache || {};
+  const [d, kept] = await Promise.all([
+    S.videoCache[id] ? Promise.resolve(S.videoCache[id]) : api("/api/videos/" + id).then(v => (S.videoCache[id] = v)),
+    api("/api/review/clips"),
+  ]);
+  S.kept = kept;
   const mine = S.moments.filter(m => m.video_id === id);
   S.vv = { id, d, moments: mine, sel: null };
   S.vv.sel = moment ? { start: moment.start, end: moment.end, peak: moment.peak_t, label: "moment" } : (mine[0] ? { start: mine[0].start, end: mine[0].end, peak: mine[0].peak_t, label: "moment" } : null);
@@ -491,7 +514,14 @@ const startExport = guard(async () => {
       if (j.state === "done" && j.result) {
         const r = j.result; $("#ex-bar").style.width = "100%";
         $("#ex-status").textContent = `Exported ${r.photos} photos, ${r.clips} clips, ${r.videos} videos to ${r.out_dir}` + (r.failed.length ? ` · ${r.failed.length} failed: ${r.failed.slice(0, 3).join("; ")}` : "");
-        $("#ex-open").classList.remove("hidden"); $("#ex-open").onclick = guard(() => api("/api/open-path", { json: { path: r.out_dir } }));
+        $("#ex-open").classList.remove("hidden");
+        $("#ex-open").onclick = guard(async () => {
+          if (desktop?.openPath) {
+            const res = await desktop.openPath(r.out_dir);
+            if (res?.ok) return;
+          }
+          await api("/api/open-path", { json: { path: r.out_dir } });
+        });
       } else $("#ex-status").textContent = j.error || "Export " + j.state;
       break;
     }
@@ -502,6 +532,11 @@ $("#bar-export").onclick = startExport; $("#ex-go").onclick = startExport; $("#e
 
 /* ------------------------------------------------------------------ init */
 (async function init() {
+  if (desktop?.isElectron) {
+    const sh = $("#dropzone .hint.small");
+    if (sh) sh.textContent = "Drop a folder to open it in place, or drop individual files to copy into SmartCull's import folder.";
+    desktop.onMenuOpenFolder?.(() => { go("import"); $("#btn-open-folder").click(); });
+  }
   try {
     S.settings = await api("/api/settings"); fillOptions(S.settings.index);
     S.prefs = await api("/api/prefs"); $("#bar-dir").value = $("#ex-dir").value = S.prefs.export_dir || "";

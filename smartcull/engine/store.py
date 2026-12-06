@@ -1,4 +1,4 @@
-"""Per-item on-disk cache (meta json + numpy arrays in one .npz). Incremental and crash-safe."""
+"""Per-item on-disk cache (meta json + numpy arrays in one .npz) + folder scan cache. Incremental and crash-safe."""
 from __future__ import annotations
 
 import hashlib
@@ -17,6 +17,7 @@ class Store:
         self.dir = CACHE_ROOT / h / backend
         for k in ("photos", "videos"):
             (self.dir / k).mkdir(parents=True, exist_ok=True)
+        self._scan_path = self.dir / "scan_cache.json"
 
     def _p(self, kind: str, key: str) -> Path:
         return self.dir / kind / f"{key}.npz"
@@ -26,7 +27,8 @@ class Store:
 
     def save(self, kind: str, key: str, meta: dict, arrays: dict) -> None:
         tmp = self.dir / kind / f"{key}.tmp.npz"
-        np.savez_compressed(tmp, __meta=np.array(json.dumps(meta)), **arrays)
+        # Uncompressed .npz avoids zlib overhead on float32 embeddings (~5-10x faster).
+        np.savez(tmp, __meta=np.array(json.dumps(meta)), **arrays)
         os.replace(tmp, self._p(kind, key))
 
     def load(self, kind: str, key: str) -> tuple[dict, dict]:
@@ -34,3 +36,17 @@ class Store:
             meta = json.loads(str(z["__meta"]))
             arrays = {k: z[k] for k in z.files if k != "__meta"}
         return meta, arrays
+
+    def load_scan_cache(self) -> dict[str, dict]:
+        if not self._scan_path.exists():
+            return {}
+        try:
+            data = json.loads(self._scan_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def save_scan_cache(self, cache: dict[str, dict]) -> None:
+        tmp = self.dir / "scan_cache.tmp.json"
+        tmp.write_text(json.dumps(cache), encoding="utf-8")
+        os.replace(tmp, self._scan_path)

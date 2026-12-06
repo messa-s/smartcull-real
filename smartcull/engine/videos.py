@@ -48,7 +48,6 @@ def analyze_video(path: Path, M: Models, index: dict, tick=None, cancelled=lambd
     W0, H0 = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     step = max(1, int(round(fps / float(index["video_sample_fps"]))))
     names = M.class_names
-    D = M.emb_dim
     want_faces = bool(index.get("opt_faces", True))
     want_frame_emb = bool(index.get("opt_duplicates", True) or index.get("opt_text_index", True))
     want_crops = bool(index.get("opt_text_index", True))
@@ -87,7 +86,7 @@ def analyze_video(path: Path, M: Models, index: dict, tick=None, cancelled=lambd
                 ok2, nxt = cap.read()                      # next native frame -> camera shake at native rate
                 if ok2:
                     idx += 1
-                    dx, dy = _shift(_small_gray(frame), _small_gray(resize_w(nxt, int(index["video_max_width"]))))
+                    dx, dy = _shift(_small_gray(frame), _small_gray(nxt))
                 q["dx"].append(dx); q["dy"].append(dy); q["motion"].append(float(np.hypot(dx, dy)))
 
                 if want_frame_emb:
@@ -130,7 +129,7 @@ def analyze_video(path: Path, M: Models, index: dict, tick=None, cancelled=lambd
             tick(idx, total)
     cap.release()
     flush()
-    cat = lambda L, dim: np.concatenate(L).astype("float32") if L else np.zeros((0, dim), "float32")
+    cat = lambda L: np.concatenate(L).astype("float32") if L else np.zeros((0, 0), "float32")
     f32 = lambda L, shape=None: np.array(L, "float32").reshape(shape) if shape else np.array(L, "float32")
     meta = dict(path=str(path), name=Path(path).name, fps=float(fps), duration=float(total / fps),
                 w=W0, h=H0, names=names, n_samples=len(q["t"]), sample_fps=float(index["video_sample_fps"]))
@@ -138,11 +137,11 @@ def analyze_video(path: Path, M: Models, index: dict, tick=None, cancelled=lambd
         s_t=f32(q["t"]), s_lap=f32(q["lap"]), s_mean=f32(q["mean"]), s_contrast=f32(q["contrast"]),
         s_pdark=f32(q["pdark"]), s_pbright=f32(q["pbright"]), s_motion=f32(q["motion"]),
         s_dx=f32(q["dx"]), s_dy=f32(q["dy"]), s_npeople=np.array(q["npeople"], "int32"),
-        s_emb=cat(out["s_emb"], D),
+        s_emb=cat(out["s_emb"]),
         face_emb=np.array(face["emb"], "float32").reshape(-1, 512), face_t=f32(face["t"]), face_sz=f32(face["sz"]),
         face_blur=f32(face["blur"]), face_yaw=f32(face["yaw"]),
-        pc_emb=cat(out["pc_emb"], D), pc_t=f32(pc_t), pc_box=f32(pc_box, (-1, 4)),
-        ob_emb=cat(out["ob_emb"], M.obj_dim), ob_t=f32(ob["t"]), ob_cls=np.array(ob["cls"], "int32"),
+        pc_emb=cat(out["pc_emb"]), pc_t=f32(pc_t), pc_box=f32(pc_box, (-1, 4)),
+        ob_emb=cat(out["ob_emb"]), ob_t=f32(ob["t"]), ob_cls=np.array(ob["cls"], "int32"),
         ob_side=f32(ob["side"]), ob_box=f32(ob["box"], (-1, 4)))
     return meta, arrays
 
@@ -273,10 +272,13 @@ class VideoLibrary:
                 parent[x] = parent[parent[x]]
                 x = parent[x]
             return x
-        for i, (ri, ei) in enumerate(embs):
-            for rj, ej in embs[i + 1:]:
-                if float(ei @ ej) >= self.th["v_dup_sim"]:
-                    parent[find(rj["id"])] = find(ri["id"])
+        if len(embs) >= 2:
+            mat = np.stack([e for _, e in embs]).astype("float32")
+            sims = mat @ mat.T
+            thr = self.th["v_dup_sim"]
+            rows_i, cols_j = np.where(np.triu(sims >= thr, k=1))
+            for i, j in zip(rows_i.tolist(), cols_j.tolist()):
+                parent[find(embs[j][0]["id"])] = find(embs[i][0]["id"])
         groups: dict[str, list] = {}
         for r, _ in embs:
             groups.setdefault(find(r["id"]), []).append(r)

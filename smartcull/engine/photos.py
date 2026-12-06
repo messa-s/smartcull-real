@@ -55,8 +55,16 @@ def mouth_crop(img, lm):
 
 
 # ------------------------------------------------------------------ analysis
-def analyze_photo(path: Path, M: Models, index: dict, th: dict) -> tuple[dict, dict]:
-    img, W, H = load_rgb(path, index["max_side"])
+def analyze_photo(
+    path: Path,
+    M: Models,
+    index: dict,
+    th: dict,
+    *,
+    preloaded: tuple | None = None,
+    img_emb: np.ndarray | None = None,
+) -> tuple[dict, dict]:
+    img, W, H = preloaded if preloaded is not None else load_rgb(path, index["max_side"])
     rgb = np.asarray(img)
     bgr = pil_to_bgr(img)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
@@ -102,14 +110,20 @@ def analyze_photo(path: Path, M: Models, index: dict, th: dict) -> tuple[dict, d
     rec["objects"], rec["n_people"], rec["crop_cls"] = objs, n_people, ccls
     rec["poses"] = M.poses(bgr) if (want_faces and index.get("photo_extra_features")) else []
 
-    D = M.emb_dim
+    if img_emb is not None:
+        final_img_emb = img_emb
+    elif want_emb:
+        final_img_emb = M.embed_images([img])[0]
+    else:
+        final_img_emb = np.zeros(0, "float32")
+
     arrays = dict(
-        img=M.embed_images([img])[0] if want_emb else np.zeros(D, "float32"),
+        img=final_img_emb,
         face=np.array(femb, "float32").reshape(-1, 512),
-        crop=M.embed_crops(crops),
+        crop=M.embed_crops(crops) if crops else np.zeros((0, 0), "float32"),
         sm_emb=np.array(sm["emb"], "float32").reshape(-1, 512),
         sm_geom=np.array(sm["geom"], "float32").reshape(-1, 40),
-        sm_crop=M.embed_images(sm_crops) if sm_crops else np.zeros((0, D), "float32"),
+        sm_crop=M.embed_images(sm_crops) if sm_crops else np.zeros((0, 0), "float32"),
         sm_yaw=np.array(sm["yaw"], "float32"),
     )
     return rec, arrays
@@ -242,15 +256,15 @@ class PhotoLibrary:
         if not self.rows:
             self.n_dup_groups = 0
             return
-        D = self.M.emb_dim
         idx = SETTINGS.index
         self.emb_ok = bool(idx.get("opt_duplicates", True) or idx.get("opt_text_index", True))
         self.keys = [r["key"] for r in self.rows]
-        self.img = np.stack([self.arr[k]["img"] for k in self.keys]).astype("float32")
-        if self.emb_ok:
+        if self.emb_ok and all(len(self.arr[k]["img"]) > 0 for k in self.keys):
+            self.img = np.stack([self.arr[k]["img"] for k in self.keys]).astype("float32")
             for r, a, s in zip(self.rows, self._zero_shot(self.img, ANGLE_PROMPTS), self._zero_shot(self.img, SIZE_PROMPTS)):
                 r["cam_angle"], r["shot_size"] = a, s
         else:
+            self.img = np.zeros((0, 0), "float32")
             for r in self.rows:
                 r["cam_angle"], r["shot_size"] = "", ""
         fv, fk, cv_, ck, ccls = [], [], [], [], []
@@ -267,12 +281,13 @@ class PhotoLibrary:
                 if n:
                     pose_db.append((k, n))
         self.face_v, self.face_k = np.array(fv, "float32").reshape(-1, 512), fk
-        self.crop_v, self.crop_k, self.crop_cls = np.array(cv_, "float32").reshape(-1, self.M.obj_dim), ck, ccls
+        self.crop_v = np.stack(cv_).astype("float32") if cv_ else np.zeros((0, 0), "float32")
+        self.crop_k, self.crop_cls = ck, ccls
         cat = lambda L, shape: np.concatenate(L) if L else np.zeros(shape, "float32")
-        self.sm = dict(keys=sk, emb=cat(sE, (0, 512)), geom=cat(sG, (0, 40)), crop=cat(sC, (0, D)), yaw=cat(sY, (0,)))
+        self.sm = dict(keys=sk, emb=cat(sE, (0, 512)), geom=cat(sG, (0, 40)), crop=cat(sC, (0, 0)), yaw=cat(sY, (0,)))
         self.pose_db = pose_db
         self.n_dup_groups = 0
-        if self.emb_ok and idx.get("opt_duplicates", True):
+        if self.emb_ok and len(self.img) and idx.get("opt_duplicates", True):
             self._mark_duplicates()
 
     def _zero_shot(self, vecs, prompts):
@@ -396,9 +411,10 @@ class PhotoLibrary:
         if len(self.crop_v):
             q = self.M.embed_crops([crop])[0]
             pairs += list(zip(self.crop_k, (self.crop_v @ q).tolist()))
-        from PIL import Image
-        qi = self.M.embed_images([Image.fromarray(crop[:, :, ::-1])])[0]       # whole-photo match too
-        pairs += list(zip(self.keys, (self.img @ qi).tolist()))
+        if len(self.img):
+            from PIL import Image
+            qi = self.M.embed_images([Image.fromarray(crop[:, :, ::-1])])[0]       # whole-photo match too
+            pairs += list(zip(self.keys, (self.img @ qi).tolist()))
         return self._ranked(pairs, top_k, f)
 
     def search_pose(self, ref: str, mirror: bool, top_k: int, f=None) -> list[S.PhotoItem]:

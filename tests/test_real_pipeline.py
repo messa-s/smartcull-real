@@ -127,3 +127,34 @@ def test_pipeline(tmp_path):
     e2 = RealEngine(models=FakeModels())
     e2.open_folder(str(src))
     assert e2.summary().analyzed_photos == 5
+    # threshold rebuild uses in-memory cache cleanly
+    SETTINGS.update(th={"dup_sim": 0.99})
+    e2.rebuild()
+    assert e2.summary().analyzed_photos == 5
+
+
+def test_scan_cache_and_optional_models_not_loaded(tmp_path):
+    from smartcull.engine import media
+    from smartcull.engine.photos import analyze_photo
+
+    src = tmp_path / "media2"; src.mkdir()
+    Image.new("RGB", (900, 700), (120, 140, 160)).save(src / "ok.jpg")
+    p1, v1, s1, cache1, _ = media.scan_folder_cached(src, {})
+    assert len(p1) == 1 and not v1 and not s1 and "ok.jpg" in cache1
+    # Unchanged file reuses scan cache even if validation were not re-run
+    p2, v2, s2, cache2, _ = media.scan_folder_cached(src, cache1)
+    assert p2 == p1 and cache2 == cache1
+
+    class NoEmbModels(FakeModels):
+        @property
+        def emb_dim(self):
+            raise AssertionError("SigLIP should not be touched when embeddings are disabled")
+        @property
+        def obj_dim(self):
+            raise AssertionError("DINOv2 should not be touched when no object crops exist")
+        def objects(self, bgr, conf=0.35):
+            return []
+
+    idx = dict(SETTINGS.index, opt_faces=False, opt_duplicates=False, opt_text_index=False, photo_extra_features=False)
+    meta, arrays = analyze_photo(src / "ok.jpg", NoEmbModels(), idx, SETTINGS.th)
+    assert meta["w"] == 900 and arrays["img"].size == 0 and arrays["crop"].size == 0

@@ -27,6 +27,8 @@ class Decisions:
         self.folder: str | None = None
         self.items: dict[str, str] = {}
         self.clips: list[dict] = []
+        self._tile_cache_key: tuple | None = None
+        self._tile_cache: list[tuple[str, S.Tile]] = []
         (APP_DIR / "decisions").mkdir(exist_ok=True)
 
     def _file(self):
@@ -87,16 +89,42 @@ def video_tile(v: S.VideoItem, dec: Decisions) -> S.Tile:
 
 
 def all_tiles(eng: Engine, dec: Decisions) -> list[S.Tile]:
-    dec.bind(eng.summary().folder)
+    summary = eng.summary()
+    dec.bind(summary.folder)
+    ck = (
+        id(eng),
+        getattr(eng, "generation", 0),
+        summary.folder,
+        summary.analyzed_photos,
+        summary.analyzed_videos,
+        summary.photo_dup_groups,
+        summary.video_dup_groups,
+    )
+    if dec._tile_cache_key != ck:
+        base: list[tuple[str, S.Tile]] = []
+        empty_dec = Decisions.__new__(Decisions)
+        empty_dec.items = {}
+        try:
+            for i in eng.list_photos(S.PhotoFilter(limit=None)).items:
+                base.append((i.path, photo_tile(i, empty_dec)))
+        except RuntimeError:
+            pass                                        # nothing analysed yet
+        try:
+            for v in eng.list_videos(S.VideoFilter(limit=None)).items:
+                base.append((v.path, video_tile(v, empty_dec)))
+        except RuntimeError:
+            pass
+        dec._tile_cache_key = ck
+        dec._tile_cache = base
+    if not dec.items:
+        return [t for _, t in dec._tile_cache]
     out: list[S.Tile] = []
-    try:
-        out += [photo_tile(i, dec) for i in eng.list_photos(S.PhotoFilter(limit=None)).items]
-    except RuntimeError:
-        pass                                        # nothing analysed yet
-    try:
-        out += [video_tile(v, dec) for v in eng.list_videos(S.VideoFilter(limit=None)).items]
-    except RuntimeError:
-        pass
+    for path, t in dec._tile_cache:
+        explicit = dec.items.get(path)
+        if explicit is not None:
+            out.append(t.model_copy(update={"status": explicit, "decided": True}))
+        else:
+            out.append(t)
     return out
 
 

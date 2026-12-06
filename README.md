@@ -1,20 +1,24 @@
 # SmartCull AI
 
 Photo + video culling: quality analysis, duplicates, people/eyes/pose, natural-language search, video moment
-retrieval and export. Switchable light and dark themes are remembered in the browser. **FastAPI backend + browser UI**
+retrieval and export. Switchable light and dark themes are remembered in the app. **Electron desktop GUI + FastAPI backend**
 (HTML/CSS/JS, no build step).
 
 ## Run
 ```bash
 python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt                           # app + dummy mode
-SMARTCULL_DUMMY=1 python run.py                           # dummy.py engine: no models, instant, fake library
-                                                          # PowerShell: $env:SMARTCULL_DUMMY=1; python run.py
+npm install                                               # Electron desktop shell
+
+npm run start:dummy                                       # Electron GUI + dummy engine (no models, instant)
+npm start                                                 # Electron GUI + real engine (needs requirements-real.txt)
+# Or launch via Python (automatically opens Electron if installed; use SMARTCULL_WEB=1 for browser mode):
+SMARTCULL_DUMMY=1 python run.py                           # PowerShell: $env:SMARTCULL_DUMMY=1; python run.py
 
 pip install -r requirements-real.txt                      # + torch, transformers, sentencepiece, ultralytics, insightface, onnxruntime
-python run.py                                             # real engine
+python run.py                                             # Electron GUI + real engine
 ```
-Opens http://localhost:8000 (env: `SMARTCULL_PORT`, `SMARTCULL_HOST`, `SMARTCULL_NO_BROWSER=1`). API docs at `/docs`.
+Backend env vars: `SMARTCULL_PORT`, `SMARTCULL_HOST`, `SMARTCULL_NO_BROWSER=1`, `SMARTCULL_WEB=1`. API docs at `/docs`.
 Needs `ffmpeg` on PATH to cut clips. Cache/settings live in `~/.smartcull` (override with `SMARTCULL_HOME`).
 
 ### NVIDIA GPU on Windows

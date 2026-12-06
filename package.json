@@ -1,0 +1,14 @@
+{
+  "name": "smartcull-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SmartCull AI desktop application (Electron + FastAPI)",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "node electron/launch.js",
+    "start:dummy": "node electron/launch.js --dummy"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1"
+  }
+}

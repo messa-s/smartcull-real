@@ -7,6 +7,9 @@ import io
 import os
 import shutil
 import subprocess
+import threading
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -15,6 +18,42 @@ from PIL import Image, ImageOps
 
 from ..config import PHOTO_EXTS, VIDEO_EXTS, THUMB_DIR
 from .. import schemas as S
+
+UNSUPPORTED_EXTS = {".heic", ".heif", ".raw", ".cr2", ".nef", ".arw", ".dng"}
+
+
+class _ByteLRU:
+    """Thread-safe bounded in-memory byte cache for thumbnails and video frames."""
+
+    def __init__(self, max_bytes: int = 64 * 1024 * 1024):
+        self.max_bytes = max_bytes
+        self._items: OrderedDict[tuple, bytes] = OrderedDict()
+        self._size = 0
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple) -> bytes | None:
+        with self._lock:
+            val = self._items.get(key)
+            if val is not None:
+                self._items.move_to_end(key)
+            return val
+
+    def put(self, key: tuple, val: bytes) -> None:
+        n = len(val)
+        if n > self.max_bytes // 4:
+            return
+        with self._lock:
+            old = self._items.pop(key, None)
+            if old is not None:
+                self._size -= len(old)
+            self._items[key] = val
+            self._size += n
+            while self._size > self.max_bytes and self._items:
+                _, evicted = self._items.popitem(last=False)
+                self._size -= len(evicted)
+
+
+_MEM_CACHE = _ByteLRU()
 
 
 def file_key(path: Path, root: Path, extra: str = "") -> str:
@@ -38,30 +77,99 @@ def probe_video(path: str | Path) -> dict | None:
         cap.release()
 
 
-def scan_folder(root: str | Path) -> tuple[list[Path], list[Path], list[S.SkippedFile]]:
-    """Walk the folder, validate every file, skip + report corrupted/unsupported ones."""
+def _validate_photo(p: Path) -> str | None:
+    try:
+        with Image.open(p) as im:
+            im.verify()
+        return None
+    except Exception as e:
+        return f"corrupted image ({type(e).__name__})"
+
+
+def scan_folder_cached(
+    root: str | Path,
+    scan_cache: dict[str, dict] | None = None,
+) -> tuple[list[Path], list[Path], list[S.SkippedFile], dict[str, dict], dict[Path, dict]]:
+    """Walk folder, validate files using cached (size, mtime_ns) entries when unchanged, and probe new files in parallel."""
     root = Path(root)
-    photos, videos, skipped = [], [], []
+    cache = scan_cache or {}
+    new_cache: dict[str, dict] = {}
+    candidates: list[tuple[str, Path, str, int, int]] = []
+
     for dp, dns, fns in os.walk(root):
         dns[:] = sorted(d for d in dns if not d.startswith("."))
         for fn in sorted(fns):
-            p, ext = Path(dp) / fn, Path(fn).suffix.lower()
             if fn.startswith("."):
                 continue
-            if ext in PHOTO_EXTS:
-                try:
-                    with Image.open(p) as im:
-                        im.verify()
-                    photos.append(p)
-                except Exception as e:
-                    skipped.append(S.SkippedFile(path=str(p), reason=f"corrupted image ({type(e).__name__})"))
-            elif ext in VIDEO_EXTS:
-                if probe_video(p):
-                    videos.append(p)
-                else:
-                    skipped.append(S.SkippedFile(path=str(p), reason="unreadable video"))
-            elif ext in {".heic", ".heif", ".raw", ".cr2", ".nef", ".arw", ".dng"}:
-                skipped.append(S.SkippedFile(path=str(p), reason="unsupported format"))
+            p = Path(dp) / fn
+            ext = p.suffix.lower()
+            if ext not in PHOTO_EXTS and ext not in VIDEO_EXTS and ext not in UNSUPPORTED_EXTS:
+                continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            rel = p.relative_to(root).as_posix()
+            candidates.append((rel, p, ext, int(st.st_size), int(st.st_mtime_ns)))
+
+    results: list[tuple[str, Path, dict] | None] = [None] * len(candidates)
+    to_check: list[tuple[int, str, Path, str, int, int]] = []
+
+    for idx, (rel, p, ext, size, mtime_ns) in enumerate(candidates):
+        if ext in UNSUPPORTED_EXTS:
+            results[idx] = (rel, p, {"kind": "skip", "reason": "unsupported format", "size": size, "mtime_ns": mtime_ns})
+            continue
+        cached = cache.get(rel)
+        if cached and cached.get("size") == size and cached.get("mtime_ns") == mtime_ns:
+            results[idx] = (rel, p, cached)
+        else:
+            to_check.append((idx, rel, p, ext, size, mtime_ns))
+
+    def _check_one(item: tuple[int, str, Path, str, int, int]):
+        idx, rel, p, ext, size, mtime_ns = item
+        if ext in PHOTO_EXTS:
+            err = _validate_photo(p)
+            if err:
+                return idx, rel, p, {"kind": "skip", "reason": err, "size": size, "mtime_ns": mtime_ns}
+            return idx, rel, p, {"kind": "photo", "size": size, "mtime_ns": mtime_ns}
+        probe = probe_video(p)
+        if probe:
+            return idx, rel, p, {"kind": "video", "size": size, "mtime_ns": mtime_ns, "probe": probe}
+        return idx, rel, p, {"kind": "skip", "reason": "unreadable video", "size": size, "mtime_ns": mtime_ns}
+
+    if len(to_check) > 1:
+        workers = min(8, os.cpu_count() or 4, len(to_check))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for idx, rel, p, entry in pool.map(_check_one, to_check):
+                results[idx] = (rel, p, entry)
+    elif to_check:
+        idx, rel, p, entry = _check_one(to_check[0])
+        results[idx] = (rel, p, entry)
+
+    photos: list[Path] = []
+    videos: list[Path] = []
+    skipped: list[S.SkippedFile] = []
+    video_probes: dict[Path, dict] = {}
+    for item in results:
+        if item is None:
+            continue
+        rel, p, entry = item
+        new_cache[rel] = entry
+        k = entry["kind"]
+        if k == "photo":
+            photos.append(p)
+        elif k == "video":
+            videos.append(p)
+            if "probe" in entry:
+                video_probes[p] = entry["probe"]
+        else:
+            skipped.append(S.SkippedFile(path=str(p), reason=entry["reason"]))
+    return photos, videos, skipped, new_cache, video_probes
+
+
+def scan_folder(root: str | Path) -> tuple[list[Path], list[Path], list[S.SkippedFile]]:
+    """Walk the folder, validate every file, skip + report corrupted/unsupported ones."""
+    photos, videos, skipped, _, _ = scan_folder_cached(root)
     return photos, videos, skipped
 
 
@@ -89,20 +197,58 @@ def jpeg_bytes(img: Image.Image, q: int = 85) -> bytes:
     return buf.getvalue()
 
 
-def photo_thumb(path: str | Path, key: str, size: int) -> bytes:
+def cache_photo_thumb_pil(img: Image.Image, key: str, size: int = 360) -> None:
+    """Pre-generate and cache a grid thumbnail from an already-decoded RGB PIL image."""
     cp = THUMB_DIR / f"{key}_{size}.jpg"
     if cp.exists():
-        return cp.read_bytes()
+        return
+    im = img.copy()
+    im.thumbnail((size, size))
+    data = jpeg_bytes(im, 82)
+    tmp = THUMB_DIR / f"{key}_{size}.tmp.jpg"
+    tmp.write_bytes(data)
+    os.replace(tmp, cp)
+    _MEM_CACHE.put(("thumb", key, size), data)
+
+
+def photo_thumb(path: str | Path, key: str, size: int) -> bytes:
+    mk = ("thumb", key, size)
+    hit = _MEM_CACHE.get(mk)
+    if hit is not None:
+        return hit
+    cp = THUMB_DIR / f"{key}_{size}.jpg"
+    if cp.exists():
+        data = cp.read_bytes()
+        _MEM_CACHE.put(mk, data)
+        return data
     with Image.open(path) as im:
         im.draft("RGB", (size * 2, size * 2))
         im = ImageOps.exif_transpose(im).convert("RGB")
         im.thumbnail((size, size))
         data = jpeg_bytes(im, 82)
-    cp.write_bytes(data)
+    tmp = THUMB_DIR / f"{key}_{size}.tmp.jpg"
+    tmp.write_bytes(data)
+    os.replace(tmp, cp)
+    _MEM_CACHE.put(mk, data)
     return data
 
 
 def frame_at(path: str | Path, t: float, size: int = 360) -> bytes:
+    p = Path(path)
+    try:
+        st = p.stat()
+        fhash = hashlib.md5(f"{p}|{st.st_size}|{st.st_mtime_ns}|{t:.2f}|{size}".encode()).hexdigest()[:16]
+    except OSError:
+        fhash = hashlib.md5(f"{p}|{t:.2f}|{size}".encode()).hexdigest()[:16]
+    mk = ("frame", fhash)
+    hit = _MEM_CACHE.get(mk)
+    if hit is not None:
+        return hit
+    cp = THUMB_DIR / f"fr_{fhash}.jpg"
+    if cp.exists():
+        data = cp.read_bytes()
+        _MEM_CACHE.put(mk, data)
+        return data
     cap = cv2.VideoCapture(str(path))
     try:
         cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, t) * 1000.0)
@@ -113,15 +259,29 @@ def frame_at(path: str | Path, t: float, size: int = 360) -> bytes:
         fr = np.full((size * 9 // 16, size, 3), 30, np.uint8)
     im = Image.fromarray(cv2.cvtColor(fr, cv2.COLOR_BGR2RGB))
     im.thumbnail((size, size))
-    return jpeg_bytes(im, 80)
+    data = jpeg_bytes(im, 80)
+    tmp = THUMB_DIR / f"fr_{fhash}.tmp.jpg"
+    tmp.write_bytes(data)
+    os.replace(tmp, cp)
+    _MEM_CACHE.put(mk, data)
+    return data
 
 
 def video_thumb(path: str | Path, vid: str, duration: float, size: int) -> bytes:
+    mk = ("vthumb", vid, size)
+    hit = _MEM_CACHE.get(mk)
+    if hit is not None:
+        return hit
     cp = THUMB_DIR / f"{vid}_{size}.jpg"
     if cp.exists():
-        return cp.read_bytes()
+        data = cp.read_bytes()
+        _MEM_CACHE.put(mk, data)
+        return data
     data = frame_at(path, duration * 0.3, size)
-    cp.write_bytes(data)
+    tmp = THUMB_DIR / f"{vid}_{size}.tmp.jpg"
+    tmp.write_bytes(data)
+    os.replace(tmp, cp)
+    _MEM_CACHE.put(mk, data)
     return data
 
 
