@@ -43,6 +43,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: SmartCull-AI-Windows-Installer
-          path: dist/SmartCull-AI-Setup-*-x64.exe
+          path: |
+            dist/SmartCull-AI-Setup-*-x64.exe
+            dist/*.nsis.7z
+            dist/latest.yml
           if-no-files-found: error
           retention-days: 14

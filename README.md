@@ -20,7 +20,7 @@ pip install -r requirements-real.txt                      # + torch, transformer
 python run.py                                             # Electron GUI + real engine
 ```
 
-To build the Windows installer on GitHub, push these files and run **Build Windows installer** from the repository's Actions tab. Download the `SmartCull-AI-Windows-Installer` artifact from the completed run. The installer includes the Python backend and YOLO models; Hugging Face model weights are downloaded when first needed.
+To build the Windows package on GitHub, run **Build Windows installer** from the repository's Actions tab. Download and extract the `SmartCull-AI-Windows-Installer` artifact, keeping the setup `.exe` and `.nsis.7z` package together, then run the setup. This is an NSIS web installer with its app payload supplied alongside it, so it can handle the large CUDA-enabled backend without embedding the full payload in the setup executable. The package includes the Python backend and YOLO models; Hugging Face model weights are downloaded when first needed.
 Backend env vars: `SMARTCULL_PORT`, `SMARTCULL_HOST`, `SMARTCULL_NO_BROWSER=1`, `SMARTCULL_WEB=1`. API docs at `/docs`.
 Needs `ffmpeg` on PATH to cut clips. Cache/settings live in `~/.smartcull` (override with `SMARTCULL_HOME`).
 

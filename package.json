@@ -8,7 +8,7 @@
     "start": "node electron/launch.js",
     "start:dummy": "node electron/launch.js --dummy",
     "build:backend": ".venv\\Scripts\\python.exe scripts/build_backend.py",
-    "dist:win": "npm run build:backend && electron-builder --win nsis --x64"
+    "dist:win": "npm run build:backend && electron-builder --win nsis-web --x64"
   },
   "devDependencies": {
     "electron": "^45.6.1",
@@ -30,7 +30,7 @@
     ],
     "win": {
       "target": [
-        "nsis"
+        "nsis-web"
       ],
       "artifactName": "SmartCull-AI-Setup-${version}-${arch}.${ext}"
     },
