@@ -20,7 +20,7 @@ pip install -r requirements-real.txt                      # + CUDA-enabled torch
 python run.py                                             # Electron GUI + real engine
 ```
 
-To build the Windows installer on GitHub, run **Build Windows installer** from the repository's Actions tab and download the `SmartCull-AI-Windows-Installer` artifact. It bundles a Python runtime and SmartCull source. On first launch, SmartCull asks before downloading its AI libraries (several gigabytes), including CUDA-enabled PyTorch and GPU ONNX Runtime. It uses CUDA with a compatible NVIDIA driver and falls back to CPU otherwise. Model weights are downloaded when first needed.
+To build the Windows installer on GitHub, run **Build Windows installer** from the repository's Actions tab and download the `SmartCull-AI-Windows-Installer` artifact. It bundles a Python runtime and SmartCull source. On first launch, SmartCull creates an isolated virtual environment in its app-data folder, then asks before downloading its AI libraries (several gigabytes) into that environment. The install includes CUDA-enabled PyTorch and GPU ONNX Runtime. It uses CUDA with a compatible NVIDIA driver and falls back to CPU otherwise. Model weights are downloaded when first needed.
 Backend env vars: `SMARTCULL_PORT`, `SMARTCULL_HOST`, `SMARTCULL_NO_BROWSER=1`, `SMARTCULL_WEB=1`. API docs at `/docs`.
 Needs `ffmpeg` on PATH to cut clips. Cache/settings live in `~/.smartcull` (override with `SMARTCULL_HOME`).
 

@@ -50,33 +50,34 @@ jobs:
           $env:SMARTCULL_SMOKE_EXIT = "1"
           & "dist/win-unpacked/SmartCull AI.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $marker = Join-Path $env:SMARTCULL_USER_DATA "python-packages/smartcull-dependencies-installed.json"
+          $marker = Join-Path $env:SMARTCULL_USER_DATA "venv/smartcull-dependencies-installed.json"
           if (!(Test-Path $marker)) { throw "First-launch dependency install marker was not created" }
           "SMARTCULL_USER_DATA=$env:SMARTCULL_USER_DATA" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "SMARTCULL_HOME=$env:SMARTCULL_HOME" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Verify installed dependencies and CPU fallback on the bundled Python
+      - name: Verify venv dependencies and CPU fallback
         shell: pwsh
         run: |
-          $target = Join-Path $env:RUNNER_TEMP "smartcull-user-data/python-packages"
+          $venvPython = Join-Path $env:RUNNER_TEMP "smartcull-user-data/venv/Scripts/python.exe"
           $appSource = Join-Path $PWD "dist/win-unpacked/resources/backend/app"
-          $env:PYTHONPATH = "$target;$appSource"
-          Write-Host "Checking packages from $target"
-          Write-Host "Target entries: $((Get-ChildItem $target -Name | Select-Object -First 30) -join ', ')"
+          $env:PYTHONPATH = $appSource
+          Write-Host "Checking packages in venv at $venvPython"
           @'
           import onnxruntime, torch
+          import sys
+          assert sys.prefix != sys.base_prefix, "AI libraries are not running in an isolated venv"
           assert torch.version.cuda, f"Expected CUDA-enabled PyTorch, got {torch.__version__}"
           assert not torch.cuda.is_available(), "GitHub's hosted Windows runner should exercise CPU fallback"
           assert "CPUExecutionProvider" in onnxruntime.get_available_providers()
           print("CUDA-enabled PyTorch installed; CUDA unavailable; CPU fallback ready")
           print("ONNX Runtime providers:", onnxruntime.get_available_providers())
-          '@ | & "dist/win-unpacked/resources/backend/python/python.exe" -
+          '@ | & $venvPython -
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run real model, API, review, and export integration with generated photos and videos
         shell: pwsh
         run: |
-          $target = Join-Path $env:RUNNER_TEMP "smartcull-user-data/python-packages"
           $appSource = Join-Path $PWD "dist/win-unpacked/resources/backend/app"
-          $env:PYTHONPATH = "$target;$appSource"
-          & "dist/win-unpacked/resources/backend/python/python.exe" tests/real_engine_smoke.py
+          $env:PYTHONPATH = $appSource
+          $venvPython = Join-Path $env:RUNNER_TEMP "smartcull-user-data/venv/Scripts/python.exe"
+          & $venvPython tests/real_engine_smoke.py

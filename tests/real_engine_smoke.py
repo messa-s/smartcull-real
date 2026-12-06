@@ -1,13 +1,14 @@
 """Live integration smoke test for the real engine and the bundled Python runtime.
 
-Run on a Windows runner after installing requirements-real.txt into a target directory
-and setting PYTHONPATH to that directory plus build/backend-dist/app.
+Run on a Windows runner with the app's first-launch venv active and PYTHONPATH set to
+the packaged app source directory.
 """
 from __future__ import annotations
 
 import os
 import tempfile
 import time
+import sys
 from pathlib import Path
 
 os.environ.setdefault("SMARTCULL_HOME", str(Path(tempfile.gettempdir()) / "smartcull-real-smoke"))
@@ -66,6 +67,7 @@ def wait_job(client: TestClient, job: dict, timeout: int = 1800) -> dict:
 
 
 def main() -> None:
+    assert sys.prefix != sys.base_prefix, "Real engine integration must run from the app's venv"
     torch.set_num_threads(2)
     assert torch.version.cuda, "The installed torch build is not CUDA-enabled"
     assert not torch.cuda.is_available(), "This integration job is expected to exercise CPU fallback"

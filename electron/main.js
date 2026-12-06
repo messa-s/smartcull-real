@@ -46,13 +46,9 @@ function setStartupStatus(message) {
   }
 }
 
-function runDependencyInstall(python, target, backendDir) {
-  const requirements = path.join(backendDir, "requirements-real.txt");
+function runPythonCommand(python, args, backendDir, statusLabel) {
   return new Promise((resolve, reject) => {
-    const proc = spawn(python, [
-      "-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "--ignore-installed", "--prefer-binary",
-      "--target", target, "-r", requirements,
-    ], {
+    const proc = spawn(python, args, {
       cwd: backendDir,
       env: { ...process.env, PYTHONUNBUFFERED: "1" },
       stdio: ["ignore", "pipe", "pipe"],
@@ -73,7 +69,7 @@ function runDependencyInstall(python, target, backendDir) {
     proc.on("error", reject);
     proc.on("close", (code) => {
       if (code === 0) {
-        console.log("FIRST_LAUNCH_PIP_EXIT=0");
+        if (statusLabel) console.log(`${statusLabel}=0`);
         resolve();
       }
       else reject(new Error(`Dependency installation failed with exit code ${code}.\n\n${tail}`));
@@ -81,13 +77,25 @@ function runDependencyInstall(python, target, backendDir) {
   });
 }
 
-function hasInstalledDependencies(python, target, backendDir) {
+function createVirtualEnv(python, venvDir, backendDir) {
+  return runPythonCommand(python, ["-m", "venv", venvDir], backendDir, "FIRST_LAUNCH_VENV_CREATED");
+}
+
+function runDependencyInstall(python, backendDir) {
+  const requirements = path.join(backendDir, "requirements-real.txt");
+  return runPythonCommand(python, [
+    "-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "--prefer-binary",
+    "-r", requirements,
+  ], backendDir, "FIRST_LAUNCH_PIP_EXIT");
+}
+
+function hasInstalledDependencies(python, backendDir) {
   return new Promise((resolve, reject) => {
     const proc = spawn(python, [
       "-c", "import cv2, fastapi, httpx, insightface, multipart, numpy, onnxruntime, PIL, pydantic, sentencepiece, torch, transformers, ultralytics, uvicorn; from importlib.metadata import version; assert torch.version.cuda; version('onnxruntime-gpu')",
     ], {
       cwd: backendDir,
-      env: { ...process.env, PYTHONPATH: [target, backendDir].join(path.delimiter) },
+      env: { ...process.env, PYTHONPATH: backendDir },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -103,15 +111,19 @@ function hasInstalledDependencies(python, target, backendDir) {
 
 async function ensurePackagedDependencies() {
   const backendDir = path.join(process.resourcesPath, "backend", "app");
-  const python = path.join(process.resourcesPath, "backend", "python", "python.exe");
-  const target = path.join(app.getPath("userData"), "python-packages");
-  const marker = path.join(target, "smartcull-dependencies-installed.json");
-  if (fs.existsSync(marker)) return true;
-  if (!fs.existsSync(python)) throw new Error(`Bundled Python runtime is missing: ${python}`);
+  const bundledPython = path.join(process.resourcesPath, "backend", "python", "python.exe");
+  const venvDir = path.join(app.getPath("userData"), "venv");
+  const python = path.join(venvDir, "Scripts", "python.exe");
+  const marker = path.join(venvDir, "smartcull-dependencies-installed.json");
+  if (fs.existsSync(marker) && fs.existsSync(python)) return true;
+  if (!fs.existsSync(bundledPython)) throw new Error(`Bundled Python runtime is missing: ${bundledPython}`);
 
-  if (await hasInstalledDependencies(python, target, backendDir)) {
-    fs.mkdirSync(target, { recursive: true });
-    fs.writeFileSync(marker, JSON.stringify({ installedAt: new Date().toISOString(), source: "bundled" }, null, 2));
+  if (!fs.existsSync(python)) {
+    await createVirtualEnv(bundledPython, venvDir, backendDir);
+  }
+
+  if (await hasInstalledDependencies(python, backendDir)) {
+    fs.writeFileSync(marker, JSON.stringify({ installedAt: new Date().toISOString(), source: "venv" }, null, 2));
     console.log("FIRST_LAUNCH_DEPENDENCIES_PRESENT=true");
     return true;
   }
@@ -130,11 +142,11 @@ async function ensurePackagedDependencies() {
   });
   if (answer.response !== 0) return false;
 
-  fs.mkdirSync(target, { recursive: true });
+  fs.mkdirSync(venvDir, { recursive: true });
   setStartupStatus("Downloading and installing GPU-enabled AI libraries…");
-  await runDependencyInstall(python, target, backendDir);
-  if (!(await hasInstalledDependencies(python, target, backendDir))) {
-    throw new Error("The GPU-enabled AI libraries were installed but could not be imported by bundled Python.");
+  await runDependencyInstall(python, backendDir);
+  if (!(await hasInstalledDependencies(python, backendDir))) {
+    throw new Error("The GPU-enabled AI libraries were installed but could not be imported by the app's virtual environment.");
   }
   fs.writeFileSync(marker, JSON.stringify({ installedAt: new Date().toISOString() }, null, 2));
   console.log("FIRST_LAUNCH_DEPENDENCIES_INSTALLED=true");
@@ -171,10 +183,10 @@ async function waitForBackend(url, timeoutMs = 30000) {
 
 function startBackend(port) {
   const packagedPython = app.isPackaged
-    ? path.join(process.resourcesPath, "backend", "python", "python.exe")
+    ? path.join(app.getPath("userData"), "venv", "Scripts", "python.exe")
     : null;
   if (packagedPython && !fs.existsSync(packagedPython)) {
-    throw new Error(`Packaged Python runtime is missing: ${packagedPython}`);
+    throw new Error(`SmartCull virtual environment is missing: ${packagedPython}`);
   }
   const command = packagedPython || findPython();
   const args = ["-m", "smartcull.api.server"];
@@ -190,8 +202,7 @@ function startBackend(port) {
     cwd = path.join(app.getPath("userData"), "models");
     fs.mkdirSync(cwd, { recursive: true });
     const sourceDir = path.join(process.resourcesPath, "backend", "app");
-    const dependencyDir = path.join(app.getPath("userData"), "python-packages");
-    env.PYTHONPATH = [dependencyDir, sourceDir].join(path.delimiter);
+    env.PYTHONPATH = sourceDir;
     if (!process.env.SMARTCULL_HOME) env.SMARTCULL_HOME = path.join(app.getPath("userData"), "data");
   }
   backendStderr = [];
