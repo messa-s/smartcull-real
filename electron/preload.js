@@ -11,6 +11,11 @@ contextBridge.exposeInMainWorld("smartcullDesktop", {
     ipcRenderer.send("smartcull:startup-ready");
     return () => ipcRenderer.removeListener("smartcull:startup-ready", handler);
   },
+  onStartupStatus: (cb) => {
+    const handler = (_event, message) => cb(message);
+    ipcRenderer.on("smartcull:startup-status", handler);
+    return () => ipcRenderer.removeListener("smartcull:startup-status", handler);
+  },
   pickFolder: (opts) => ipcRenderer.invoke("smartcull:pick-folder", opts),
   openPath: (targetPath) => ipcRenderer.invoke("smartcull:open-path", targetPath),
   statPaths: (paths) => ipcRenderer.invoke("smartcull:stat-paths", paths),

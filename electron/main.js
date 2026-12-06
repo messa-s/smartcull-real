@@ -36,6 +36,71 @@ function findPython() {
   return process.platform === "win32" ? "python" : "python3";
 }
 
+function setStartupStatus(message) {
+  if (mainWin && !mainWin.isDestroyed()) {
+    mainWin.webContents.send("smartcull:startup-status", message);
+  }
+}
+
+function runDependencyInstall(python, target, backendDir) {
+  const requirements = path.join(backendDir, "requirements-real.txt");
+  return new Promise((resolve, reject) => {
+    const proc = spawn(python, [
+      "-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "--prefer-binary",
+      "--target", target, "-r", requirements,
+    ], {
+      cwd: backendDir,
+      env: { ...process.env, PYTHONUNBUFFERED: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let tail = "";
+    const capture = (chunk) => {
+      const lines = chunk.toString().split(/\r?\n/).filter(Boolean);
+      for (const line of lines) {
+        tail = `${tail}${line}\n`.slice(-5000);
+        if (/downloading|installing collected|successfully installed/i.test(line)) {
+          setStartupStatus(line.slice(-120));
+        }
+      }
+    };
+    proc.stdout.on("data", capture);
+    proc.stderr.on("data", capture);
+    proc.on("error", reject);
+    proc.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`Dependency installation failed with exit code ${code}.\n\n${tail}`));
+    });
+  });
+}
+
+async function ensurePackagedDependencies() {
+  const backendDir = path.join(process.resourcesPath, "backend", "app");
+  const python = path.join(process.resourcesPath, "backend", "python", "python.exe");
+  const target = path.join(app.getPath("userData"), "python-packages");
+  const marker = path.join(target, "smartcull-dependencies-installed.json");
+  if (fs.existsSync(marker)) return true;
+  if (!fs.existsSync(python)) throw new Error(`Bundled Python runtime is missing: ${python}`);
+
+  const answer = await dialog.showMessageBox(mainWin, {
+    type: "info",
+    title: "Install SmartCull AI libraries",
+    message: "SmartCull needs to install its AI libraries before the first use.",
+    detail: "This one-time download is several gigabytes. It includes GPU-enabled PyTorch and ONNX Runtime. NVIDIA CUDA is used when available; otherwise SmartCull falls back to CPU. An internet connection is required.",
+    buttons: ["Install libraries", "Quit"],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (answer.response !== 0) return false;
+
+  fs.mkdirSync(target, { recursive: true });
+  setStartupStatus("Downloading and installing GPU-enabled AI libraries…");
+  await runDependencyInstall(python, target, backendDir);
+  fs.writeFileSync(marker, JSON.stringify({ installedAt: new Date().toISOString() }, null, 2));
+  return true;
+}
+
 function checkHealth(url) {
   return new Promise((resolve) => {
     const req = http.get(`${url}/api/health`, { timeout: 1000 }, (res) => {
@@ -65,35 +130,30 @@ async function waitForBackend(url, timeoutMs = 30000) {
 }
 
 function startBackend(port) {
-  const packagedBackend = app.isPackaged
-    ? path.join(process.resourcesPath, "backend", "smartcull-backend", "smartcull-backend.exe")
+  const packagedPython = app.isPackaged
+    ? path.join(process.resourcesPath, "backend", "python", "python.exe")
     : null;
-  if (packagedBackend && !fs.existsSync(packagedBackend)) {
-    throw new Error(`Packaged SmartCull backend is missing: ${packagedBackend}`);
+  if (packagedPython && !fs.existsSync(packagedPython)) {
+    throw new Error(`Packaged Python runtime is missing: ${packagedPython}`);
   }
-  const command = packagedBackend || findPython();
-  const args = packagedBackend ? [] : ["-m", "smartcull.api.server"];
+  const command = packagedPython || findPython();
+  const args = ["-m", "smartcull.api.server"];
   let cwd = ROOT;
-  if (packagedBackend) {
-    cwd = path.join(app.getPath("userData"), "models");
-    fs.mkdirSync(cwd, { recursive: true });
-    const bundledModels = path.join(process.resourcesPath, "backend", "models");
-    for (const name of ["yolov8n.pt", "yolov8n-pose.pt"]) {
-      const source = path.join(bundledModels, name);
-      const target = path.join(cwd, name);
-      if (fs.existsSync(source) && !fs.existsSync(target)) fs.copyFileSync(source, target);
-    }
-  }
   const env = {
     ...process.env,
     SMARTCULL_HOST: "127.0.0.1",
     SMARTCULL_PORT: String(port),
     SMARTCULL_NO_BROWSER: "1",
-    ...(packagedBackend && !process.env.SMARTCULL_HOME
-      ? { SMARTCULL_HOME: path.join(app.getPath("userData"), "data") }
-      : {}),
     PYTHONUNBUFFERED: "1",
   };
+  if (packagedPython) {
+    cwd = path.join(app.getPath("userData"), "models");
+    fs.mkdirSync(cwd, { recursive: true });
+    const sourceDir = path.join(process.resourcesPath, "backend", "app");
+    const dependencyDir = path.join(app.getPath("userData"), "python-packages");
+    env.PYTHONPATH = [dependencyDir, sourceDir].join(path.delimiter);
+    if (!process.env.SMARTCULL_HOME) env.SMARTCULL_HOME = path.join(app.getPath("userData"), "data");
+  }
   backendStderr = [];
   backendProc = spawn(command, args, {
     cwd,
@@ -172,6 +232,7 @@ function splashDataUrl() {
   <script>const $=id=>document.getElementById(id),camera=$('camera'),flash=$('flash'),reveal=$('reveal'),button=$('explore'),status=$('status');
     const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     async function playIntro(){await wait(400);camera.classList.add('fly');await wait(1700);camera.classList.add('click');await wait(160);flash.classList.add('go');await wait(300);reveal.classList.add('show');}
+    window.smartcullDesktop?.onStartupStatus?.(message=>{status.textContent=message;});
     window.smartcullDesktop?.onStartupReady?.(()=>{button.disabled=false;status.textContent='Your media engine is ready';});
     button.addEventListener('click',async()=>{if(button.disabled)return;$('wipe').classList.add('go');await wait(650);window.smartcullDesktop?.startApp?.();});playIntro();</script>
   </body></html>`;
@@ -327,6 +388,11 @@ app.whenReady().then(async () => {
   createWindow();
 
   try {
+    if (app.isPackaged && !baseUrl && !(await ensurePackagedDependencies())) {
+      shuttingDown = true;
+      app.quit();
+      return;
+    }
     if (!baseUrl) {
       const port = process.env.SMARTCULL_PORT
         ? Number(process.env.SMARTCULL_PORT)
