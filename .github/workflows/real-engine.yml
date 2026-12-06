@@ -45,13 +45,21 @@ jobs:
         shell: pwsh
         run: |
           $env:SMARTCULL_USER_DATA = Join-Path $env:RUNNER_TEMP "smartcull-user-data"
+          if (Test-Path $env:SMARTCULL_USER_DATA) {
+            Remove-Item $env:SMARTCULL_USER_DATA -Recurse -Force
+          }
           $env:SMARTCULL_HOME = Join-Path $env:RUNNER_TEMP "smartcull-app-data"
           $env:SMARTCULL_TEST_ACCEPT_DEPENDENCY_PROMPT = "1"
           $env:SMARTCULL_SMOKE_EXIT = "1"
+          $started = Get-Date
           & "dist/win-unpacked/SmartCull AI.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $marker = Join-Path $env:SMARTCULL_USER_DATA "venv/smartcull-dependencies-installed.json"
           if (!(Test-Path $marker)) { throw "First-launch dependency install marker was not created" }
+          $venvPython = Join-Path $env:SMARTCULL_USER_DATA "venv/Scripts/python.exe"
+          if (!(Test-Path $venvPython)) { throw "First-launch virtual environment was not created" }
+          Write-Host "First launch completed in $((Get-Date) - $started); marker contents:"
+          Get-Content $marker | Write-Host
           "SMARTCULL_USER_DATA=$env:SMARTCULL_USER_DATA" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "SMARTCULL_HOME=$env:SMARTCULL_HOME" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 

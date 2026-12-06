@@ -115,13 +115,14 @@ async function ensurePackagedDependencies() {
   const venvDir = path.join(app.getPath("userData"), "venv");
   const python = path.join(venvDir, "Scripts", "python.exe");
   const marker = path.join(venvDir, "smartcull-dependencies-installed.json");
-  if (fs.existsSync(marker) && fs.existsSync(python)) return true;
   if (!fs.existsSync(bundledPython)) throw new Error(`Bundled Python runtime is missing: ${bundledPython}`);
 
   if (!fs.existsSync(python)) {
     await createVirtualEnv(bundledPython, venvDir, backendDir);
   }
 
+  // A marker can survive a partial upgrade or an interrupted install. Trust the
+  // interpreter's imports, not the marker, before skipping the first-run flow.
   if (await hasInstalledDependencies(python, backendDir)) {
     fs.writeFileSync(marker, JSON.stringify({ installedAt: new Date().toISOString(), source: "venv" }, null, 2));
     console.log("FIRST_LAUNCH_DEPENDENCIES_PRESENT=true");
@@ -474,7 +475,8 @@ app.whenReady().then(async () => {
     dialog.showErrorBox("SmartCull AI failed to start", err.message || String(err));
     shuttingDown = true;
     stopBackend();
-    app.quit();
+    if (process.env.SMARTCULL_SMOKE_EXIT === "1") app.exit(1);
+    else app.quit();
   }
 });
 
