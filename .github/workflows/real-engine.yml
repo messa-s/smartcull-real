@@ -10,9 +10,6 @@ jobs:
   real-engine-windows:
     runs-on: windows-latest
     timeout-minutes: 180
-    env:
-      HF_HOME: ${{ runner.temp }}\huggingface
-      SMARTCULL_HOME: ${{ runner.temp }}\smartcull-data
 
     steps:
       - name: Check out source
@@ -27,6 +24,12 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: 22
+
+      - name: Configure isolated model and app-data folders
+        shell: pwsh
+        run: |
+          "HF_HOME=$env:RUNNER_TEMP\huggingface" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SMARTCULL_HOME=$env:RUNNER_TEMP\smartcull-data" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Install ffmpeg
         shell: pwsh
