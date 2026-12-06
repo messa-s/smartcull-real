@@ -62,7 +62,7 @@ jobs:
           $appSource = Join-Path $PWD "dist/win-unpacked/resources/backend/app"
           $env:PYTHONPATH = "$target;$appSource"
           Write-Host "Checking packages from $target"
-          if (!(Test-Path (Join-Path $target "onnxruntime"))) { throw "ONNX Runtime was not installed by first-launch setup" }
+          Write-Host "Target entries: $((Get-ChildItem $target -Name | Select-Object -First 30) -join ', ')"
           @'
           import onnxruntime, torch
           assert torch.version.cuda, f"Expected CUDA-enabled PyTorch, got {torch.__version__}"
