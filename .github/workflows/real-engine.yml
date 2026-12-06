@@ -1,0 +1,70 @@
+name: Real engine integration
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-engine-windows:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      HF_HOME: ${{ runner.temp }}\huggingface
+      SMARTCULL_HOME: ${{ runner.temp }}\smartcull-data
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install ffmpeg
+        shell: pwsh
+        run: choco install ffmpeg --yes --no-progress
+
+      - name: Install app build dependencies
+        run: npm ci
+
+      - name: Build the Windows app package
+        run: npm run dist:win
+
+      - name: Launch packaged app and accept first-run dependency prompt
+        shell: pwsh
+        run: |
+          $env:SMARTCULL_USER_DATA = Join-Path $env:RUNNER_TEMP "smartcull-user-data"
+          $env:SMARTCULL_HOME = Join-Path $env:RUNNER_TEMP "smartcull-app-data"
+          $env:SMARTCULL_TEST_ACCEPT_DEPENDENCY_PROMPT = "1"
+          $env:SMARTCULL_SMOKE_EXIT = "1"
+          & "dist/win-unpacked/SmartCull AI.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $marker = Join-Path $env:SMARTCULL_USER_DATA "python-packages/smartcull-dependencies-installed.json"
+          if (!(Test-Path $marker)) { throw "First-launch dependency install marker was not created" }
+          "SMARTCULL_USER_DATA=$env:SMARTCULL_USER_DATA" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SMARTCULL_HOME=$env:SMARTCULL_HOME" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PYTHONPATH=$env:SMARTCULL_USER_DATA/python-packages;$PWD/dist/win-unpacked/resources/backend/app" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Verify installed dependencies and CPU fallback on the bundled Python
+        shell: pwsh
+        run: |
+          @'
+          import onnxruntime, torch
+          assert torch.version.cuda, f"Expected CUDA-enabled PyTorch, got {torch.__version__}"
+          assert not torch.cuda.is_available(), "GitHub's hosted Windows runner should exercise CPU fallback"
+          assert "CPUExecutionProvider" in onnxruntime.get_available_providers()
+          print("CUDA-enabled PyTorch installed; CUDA unavailable; CPU fallback ready")
+          print("ONNX Runtime providers:", onnxruntime.get_available_providers())
+          '@ | & "dist/win-unpacked/resources/backend/python/python.exe" -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run real model, API, review, and export integration with generated photos and videos
+        run: dist/win-unpacked/resources/backend/python/python.exe tests/real_engine_smoke.py

@@ -9,6 +9,10 @@ const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..");
 
+if (process.env.SMARTCULL_USER_DATA) {
+  app.setPath("userData", path.resolve(process.env.SMARTCULL_USER_DATA));
+}
+
 let mainWin = null;
 let backendProc = null;
 let baseUrl = process.env.SMARTCULL_URL || "";
@@ -82,7 +86,9 @@ async function ensurePackagedDependencies() {
   if (fs.existsSync(marker)) return true;
   if (!fs.existsSync(python)) throw new Error(`Bundled Python runtime is missing: ${python}`);
 
-  const answer = await dialog.showMessageBox(mainWin, {
+  const testAccept = process.env.SMARTCULL_TEST_ACCEPT_DEPENDENCY_PROMPT === "1";
+  console.log("FIRST_LAUNCH_DEPENDENCY_PROMPT=shown");
+  const answer = testAccept ? { response: 0 } : await dialog.showMessageBox(mainWin, {
     type: "info",
     title: "Install SmartCull AI libraries",
     message: "SmartCull needs to install its AI libraries before the first use.",
@@ -98,6 +104,7 @@ async function ensurePackagedDependencies() {
   setStartupStatus("Downloading and installing GPU-enabled AI libraries…");
   await runDependencyInstall(python, target, backendDir);
   fs.writeFileSync(marker, JSON.stringify({ installedAt: new Date().toISOString() }, null, 2));
+  console.log("FIRST_LAUNCH_DEPENDENCIES_INSTALLED=true");
   return true;
 }
 
