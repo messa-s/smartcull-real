@@ -1,29 +1,37 @@
 :root{
   color-scheme:light;
-  --bg:#F2EEF6; --panel:#FFFFFF; --panel2:#FAF8FC; --line:#E4DCE8; --line2:#D3C5D3;
-  --text:#2A0B1C; --muted:#715D67; --accent:#C53F60; --accent-bg:#FBE8ED; --accent-ink:#FFFFFF;
-  --glow:#DE7387; --glow-rgb:222,115,135; --pink:#DE7387; --pink-soft:#E1A2AA; --pink-ink:#2A0B1C;
-  --green:#26734D; --amber:#A35F1F; --red:#A93F46; --teal:#7A344B; --mark-ink:#FFFFFF;
-  --tone-good:#236444; --tone-warn:#8A581D; --tone-bad:#A33B3B;
-  --badge-bg:rgba(42,11,28,.9); --tile-bg:#F2EEF6; --deep:#2A0B1C;
-  --danger-bg:#F8E8ED; --danger-border:#D98A9B; --danger-text:#843247;
-  --modal-backdrop:rgba(42,11,28,.48); --toast-bg:#FFFFFF;
+  --page-gradient:linear-gradient(140deg,#FFFFFF 0%,#FAFAFB 48%,#F1F2F4 100%);
+  --bg:#FFFFFF; --bg-drop:#F6F7F9; --panel:#FFFFFF; --border:#E6E7EB; --border-ctl:#D0D2D8;
+  --text:#111111; --muted:#686B73; --accent:#FF5470; --on-accent:#FFFFFF;
+  --accent-tint:#FFF0F2; --accent-tint-text:#C93652; --good:#188A55; --warn:#A86A00; --bad:#C9344E;
+  --good-on-chip:#5FD08A; --warn-on-chip:#F2B84B; --bad-on-chip:#FF8994;
+  --panel2:var(--bg-drop); --line:var(--border); --line2:var(--border-ctl); --accent-bg:var(--accent-tint); --accent-ink:var(--on-accent);
+  --glow:var(--accent); --glow-rgb:255,84,112; --pink:var(--accent); --pink-soft:#F2A4B1; --pink-ink:#FFFFFF;
+  --green:var(--good); --amber:var(--warn); --red:var(--bad); --teal:var(--accent-tint-text); --mark-ink:var(--on-accent);
+  --tone-good:var(--good); --tone-warn:var(--warn); --tone-bad:var(--bad);
+  --chip:#0B1220; --badge-bg:var(--chip); --tile-bg:var(--bg-drop); --deep:var(--chip);
+  --danger-bg:#FFF0F1; --danger-border:#F1A7B0; --danger-text:#A52235;
+  --modal-backdrop:rgba(17,17,17,.48); --toast-bg:#FFFFFF;
   --radius:10px;
 }
 :root[data-theme="dark"]{
   color-scheme:dark;
-  --bg:#2A0B1C; --panel:#371323; --panel2:#421A2A; --line:#593745; --line2:#765663;
-  --text:#F7F1F4; --muted:#C6AEB9; --accent:#F08AA0; --accent-bg:#512337; --accent-ink:#2A0B1C;
-  --glow:#F08AA0; --glow-rgb:240,138,160; --pink:#D4BBC5; --pink-soft:#E1A2AA; --pink-ink:#2A0B1C;
-  --green:#96A36A; --amber:#E1A2AA; --red:#F08A9A; --teal:#E1A2AA; --mark-ink:#2A0B1C;
-  --tone-good:#CFEEDD; --tone-warn:#F6DDBA; --tone-bad:#FFC2C2;
-  --badge-bg:rgba(20,5,13,.88); --tile-bg:#4D212C; --deep:#210817;
-  --danger-bg:#512337; --danger-border:#A56269; --danger-text:#FFC2CC;
-  --modal-backdrop:rgba(15,3,10,.76); --toast-bg:#371323;
+  --page-gradient:linear-gradient(140deg,#1D1F24 0%,#151619 55%,#111215 100%);
+  --bg:#121316; --bg-drop:#18191D; --panel:#1D1F24; --border:#30323A; --border-ctl:#484B55;
+  --text:#F2F2F4; --muted:#A0A2AA; --accent:#FF5470; --on-accent:#FFFFFF;
+  --accent-tint:#3C1D27; --accent-tint-text:#FF9AAC; --good:#5FD08A; --warn:#F2B84B; --bad:#FF8994;
+  --good-on-chip:#5FD08A; --warn-on-chip:#F2B84B; --bad-on-chip:#FF8994;
+  --panel2:var(--bg-drop); --line:var(--border); --line2:var(--border-ctl); --accent-bg:var(--accent-tint); --accent-ink:var(--on-accent);
+  --glow:var(--accent); --glow-rgb:255,84,112; --pink:var(--accent); --pink-soft:#75404B; --pink-ink:#FFFFFF;
+  --green:var(--good); --amber:var(--warn); --red:var(--bad); --teal:var(--accent-tint-text); --mark-ink:#101114;
+  --tone-good:var(--good-on-chip); --tone-warn:var(--warn-on-chip); --tone-bad:var(--bad-on-chip);
+  --chip:#0C0D10; --badge-bg:var(--chip); --tile-bg:var(--bg-drop); --deep:var(--chip);
+  --danger-bg:#3D2026; --danger-border:#79404A; --danger-text:#FFB2BD;
+  --modal-backdrop:rgba(0,0,0,.76); --toast-bg:#1D1F24;
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;overflow:hidden;transition:background-color .2s ease,color .2s ease}
+body{background:var(--page-gradient);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;overflow:hidden;transition:background-color .2s ease,color .2s ease}
 .hidden{display:none!important}
 .muted{color:var(--muted)} .small{font-size:12px}
 h2{margin:0 0 6px;font-size:28px;font-weight:700;letter-spacing:-.01em}

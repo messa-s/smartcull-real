@@ -4,6 +4,13 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("smartcullDesktop", {
   isElectron: true,
+  startApp: () => ipcRenderer.send("smartcull:explore"),
+  onStartupReady: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on("smartcull:startup-ready", handler);
+    ipcRenderer.send("smartcull:startup-ready");
+    return () => ipcRenderer.removeListener("smartcull:startup-ready", handler);
+  },
   pickFolder: (opts) => ipcRenderer.invoke("smartcull:pick-folder", opts),
   openPath: (targetPath) => ipcRenderer.invoke("smartcull:open-path", targetPath),
   statPaths: (paths) => ipcRenderer.invoke("smartcull:stat-paths", paths),
