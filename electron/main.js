@@ -9,10 +9,6 @@ const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..");
 
-if (process.env.SMARTCULL_USER_DATA) {
-  app.setPath("userData", path.resolve(process.env.SMARTCULL_USER_DATA));
-}
-
 let mainWin = null;
 let backendProc = null;
 let baseUrl = process.env.SMARTCULL_URL || "";
@@ -38,120 +34,6 @@ function findPython() {
     : path.join(ROOT, ".venv", "bin", "python");
   if (fs.existsSync(venvPy)) return venvPy;
   return process.platform === "win32" ? "python" : "python3";
-}
-
-function setStartupStatus(message) {
-  if (mainWin && !mainWin.isDestroyed()) {
-    mainWin.webContents.send("smartcull:startup-status", message);
-  }
-}
-
-function runPythonCommand(python, args, backendDir, statusLabel) {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(python, args, {
-      cwd: backendDir,
-      env: { ...process.env, PYTHONUNBUFFERED: "1" },
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    let tail = "";
-    const capture = (chunk) => {
-      const lines = chunk.toString().split(/\r?\n/).filter(Boolean);
-      for (const line of lines) {
-        tail = `${tail}${line}\n`.slice(-5000);
-        if (/downloading|installing collected|successfully installed/i.test(line)) {
-          setStartupStatus(line.slice(-120));
-        }
-      }
-    };
-    proc.stdout.on("data", capture);
-    proc.stderr.on("data", capture);
-    proc.on("error", reject);
-    proc.on("close", (code) => {
-      if (code === 0) {
-        if (statusLabel) console.log(`${statusLabel}=0`);
-        resolve();
-      }
-      else reject(new Error(`Dependency installation failed with exit code ${code}.\n\n${tail}`));
-    });
-  });
-}
-
-function createVirtualEnv(python, venvDir, backendDir) {
-  return runPythonCommand(python, ["-m", "venv", venvDir], backendDir, "FIRST_LAUNCH_VENV_CREATED");
-}
-
-function runDependencyInstall(python, backendDir) {
-  const requirements = path.join(backendDir, "requirements-real.txt");
-  return runPythonCommand(python, [
-    "-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "--prefer-binary",
-    "-r", requirements,
-  ], backendDir, "FIRST_LAUNCH_PIP_EXIT");
-}
-
-function hasInstalledDependencies(python, backendDir) {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(python, [
-      "-c", "import cv2, fastapi, httpx, insightface, multipart, numpy, onnxruntime, PIL, pydantic, sentencepiece, torch, transformers, ultralytics, uvicorn; from importlib.metadata import version; assert torch.version.cuda; version('onnxruntime-gpu')",
-    ], {
-      cwd: backendDir,
-      env: { ...process.env, PYTHONPATH: backendDir },
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    let output = "";
-    proc.stdout.on("data", (chunk) => { output = `${output}${chunk}`.slice(-3000); });
-    proc.stderr.on("data", (chunk) => { output = `${output}${chunk}`.slice(-3000); });
-    proc.on("error", reject);
-    proc.on("close", (code) => {
-      resolve(code === 0);
-    });
-  });
-}
-
-async function ensurePackagedDependencies() {
-  const backendDir = path.join(process.resourcesPath, "backend", "app");
-  const bundledPython = path.join(process.resourcesPath, "backend", "python", "python.exe");
-  const venvDir = path.join(app.getPath("userData"), "venv");
-  const python = path.join(venvDir, "Scripts", "python.exe");
-  const marker = path.join(venvDir, "smartcull-dependencies-installed.json");
-  if (!fs.existsSync(bundledPython)) throw new Error(`Bundled Python runtime is missing: ${bundledPython}`);
-
-  if (!fs.existsSync(python)) {
-    await createVirtualEnv(bundledPython, venvDir, backendDir);
-  }
-
-  // A marker can survive a partial upgrade or an interrupted install. Trust the
-  // interpreter's imports, not the marker, before skipping the first-run flow.
-  if (await hasInstalledDependencies(python, backendDir)) {
-    fs.writeFileSync(marker, JSON.stringify({ installedAt: new Date().toISOString(), source: "venv" }, null, 2));
-    console.log("FIRST_LAUNCH_DEPENDENCIES_PRESENT=true");
-    return true;
-  }
-
-  const testAccept = process.env.SMARTCULL_TEST_ACCEPT_DEPENDENCY_PROMPT === "1";
-  console.log("FIRST_LAUNCH_DEPENDENCY_PROMPT=shown");
-  const answer = testAccept ? { response: 0 } : await dialog.showMessageBox(mainWin, {
-    type: "info",
-    title: "Install SmartCull AI libraries",
-    message: "SmartCull needs to install its AI libraries before the first use.",
-    detail: "This one-time download is several gigabytes. It includes GPU-enabled PyTorch and ONNX Runtime. NVIDIA CUDA is used when available; otherwise SmartCull falls back to CPU. An internet connection is required.",
-    buttons: ["Install libraries", "Quit"],
-    defaultId: 0,
-    cancelId: 1,
-    noLink: true,
-  });
-  if (answer.response !== 0) return false;
-
-  fs.mkdirSync(venvDir, { recursive: true });
-  setStartupStatus("Downloading and installing GPU-enabled AI libraries…");
-  await runDependencyInstall(python, backendDir);
-  if (!(await hasInstalledDependencies(python, backendDir))) {
-    throw new Error("The GPU-enabled AI libraries were installed but could not be imported by the app's virtual environment.");
-  }
-  fs.writeFileSync(marker, JSON.stringify({ installedAt: new Date().toISOString() }, null, 2));
-  console.log("FIRST_LAUNCH_DEPENDENCIES_INSTALLED=true");
-  return true;
 }
 
 function checkHealth(url) {
@@ -183,15 +65,7 @@ async function waitForBackend(url, timeoutMs = 30000) {
 }
 
 function startBackend(port) {
-  const packagedPython = app.isPackaged
-    ? path.join(app.getPath("userData"), "venv", "Scripts", "python.exe")
-    : null;
-  if (packagedPython && !fs.existsSync(packagedPython)) {
-    throw new Error(`SmartCull virtual environment is missing: ${packagedPython}`);
-  }
-  const command = packagedPython || findPython();
-  const args = ["-m", "smartcull.api.server"];
-  let cwd = ROOT;
+  const py = findPython();
   const env = {
     ...process.env,
     SMARTCULL_HOST: "127.0.0.1",
@@ -199,16 +73,9 @@ function startBackend(port) {
     SMARTCULL_NO_BROWSER: "1",
     PYTHONUNBUFFERED: "1",
   };
-  if (packagedPython) {
-    cwd = path.join(app.getPath("userData"), "models");
-    fs.mkdirSync(cwd, { recursive: true });
-    const sourceDir = path.join(process.resourcesPath, "backend", "app");
-    env.PYTHONPATH = sourceDir;
-    if (!process.env.SMARTCULL_HOME) env.SMARTCULL_HOME = path.join(app.getPath("userData"), "data");
-  }
   backendStderr = [];
-  backendProc = spawn(command, args, {
-    cwd,
+  backendProc = spawn(py, ["-m", "smartcull.api.server"], {
+    cwd: ROOT,
     env,
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
@@ -284,7 +151,6 @@ function splashDataUrl() {
   <script>const $=id=>document.getElementById(id),camera=$('camera'),flash=$('flash'),reveal=$('reveal'),button=$('explore'),status=$('status');
     const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     async function playIntro(){await wait(400);camera.classList.add('fly');await wait(1700);camera.classList.add('click');await wait(160);flash.classList.add('go');await wait(300);reveal.classList.add('show');}
-    window.smartcullDesktop?.onStartupStatus?.(message=>{status.textContent=message;});
     window.smartcullDesktop?.onStartupReady?.(()=>{button.disabled=false;status.textContent='Your media engine is ready';});
     button.addEventListener('click',async()=>{if(button.disabled)return;$('wipe').classList.add('go');await wait(650);window.smartcullDesktop?.startApp?.();});playIntro();</script>
   </body></html>`;
@@ -440,11 +306,6 @@ app.whenReady().then(async () => {
   createWindow();
 
   try {
-    if (app.isPackaged && !baseUrl && !(await ensurePackagedDependencies())) {
-      shuttingDown = true;
-      app.quit();
-      return;
-    }
     if (!baseUrl) {
       const port = process.env.SMARTCULL_PORT
         ? Number(process.env.SMARTCULL_PORT)
@@ -475,8 +336,7 @@ app.whenReady().then(async () => {
     dialog.showErrorBox("SmartCull AI failed to start", err.message || String(err));
     shuttingDown = true;
     stopBackend();
-    if (process.env.SMARTCULL_SMOKE_EXIT === "1") app.exit(1);
-    else app.quit();
+    app.quit();
   }
 });
 

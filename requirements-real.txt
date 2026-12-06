@@ -1,10 +1,8 @@
-# GPU enabled defaults for the packaged Windows app. The app falls back to CPU when CUDA is unavailable.
 -r requirements.txt
---extra-index-url https://download.pytorch.org/whl/cu130
+# CPU-safe defaults. For NVIDIA CUDA on Windows, install matching torch/torchvision CUDA wheels per README.md.
 torch
-torchvision
 transformers
 sentencepiece
 ultralytics
 insightface
-onnxruntime-gpu[cuda,cudnn]
+onnxruntime        # replace with onnxruntime-gpu[cuda,cudnn] for CUDA

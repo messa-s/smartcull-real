@@ -43,7 +43,7 @@ DEFAULT_INDEX: dict = dict(
     opt_faces=True,             # faces, eyes, pose, smile, face embeddings
     opt_duplicates=True,        # near-duplicate grouping (needs image embeddings)
     opt_text_index=True,        # SigLIP index for text search / moment retrieval
-    use_gpu=True,               # prefer CUDA when available; models fall back to CPU otherwise
+    use_gpu=False,              # use CUDA when available (models are re-created when this changes)
     yolo_model="yolov8n.pt",
     yolo_pose_model="yolov8n-pose.pt",
 )

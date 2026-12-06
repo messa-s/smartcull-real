@@ -12,29 +12,25 @@ npm install                                               # Electron desktop she
 
 npm run start:dummy                                       # Electron GUI + dummy engine (no models, instant)
 npm start                                                 # Electron GUI + real engine (needs requirements-real.txt)
-# Windows installer (bundled Python; asks to install AI libraries on first launch): npm run dist:win
 # Or launch via Python (automatically opens Electron if installed; use SMARTCULL_WEB=1 for browser mode):
 SMARTCULL_DUMMY=1 python run.py                           # PowerShell: $env:SMARTCULL_DUMMY=1; python run.py
 
-pip install -r requirements-real.txt                      # + CUDA-enabled torch/torchvision and GPU ONNX Runtime by default
+pip install -r requirements-real.txt                      # + torch, transformers, sentencepiece, ultralytics, insightface, onnxruntime
 python run.py                                             # Electron GUI + real engine
 ```
-
-To build the Windows installer on GitHub, run **Build Windows installer** from the repository's Actions tab and download the `SmartCull-AI-Windows-Installer` artifact. It bundles a Python runtime and SmartCull source. On first launch, SmartCull creates an isolated virtual environment in its app-data folder, then asks before downloading its AI libraries (several gigabytes) into that environment. The install includes CUDA-enabled PyTorch and GPU ONNX Runtime. It uses CUDA with a compatible NVIDIA driver and falls back to CPU otherwise. Model weights are downloaded when first needed.
 Backend env vars: `SMARTCULL_PORT`, `SMARTCULL_HOST`, `SMARTCULL_NO_BROWSER=1`, `SMARTCULL_WEB=1`. API docs at `/docs`.
 Needs `ffmpeg` on PATH to cut clips. Cache/settings live in `~/.smartcull` (override with `SMARTCULL_HOME`).
 
 ### NVIDIA GPU on Windows
-The packaged app and `requirements-real.txt` install CUDA-enabled PyTorch and GPU ONNX Runtime by default
-(CUDA 13.0 wheels). With a compatible NVIDIA driver, enable **Use GPU if available** on the Import screen.
-To switch an existing environment to the CUDA packages manually:
+The standard real-engine requirements use CPU-safe PyTorch/ONNX Runtime packages. In the activated project
+environment, install CUDA-enabled replacements (the CUDA 13.0 wheels work with a compatible NVIDIA driver):
 ```powershell
 pip uninstall -y torch torchvision onnxruntime
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 pip install "onnxruntime-gpu[cuda,cudnn]"
 ```
 Install `torch` and `torchvision` together from the same CUDA index; Ultralytics requires their compiled operators
-to match. Then restart SmartCull. Check
+to match. Then restart SmartCull and enable **Use GPU if available** on the Import screen. Check
 `torch.cuda.is_available()` and `onnxruntime.get_available_providers()` if it still reports CPU.
 
 ## The 4 screens
