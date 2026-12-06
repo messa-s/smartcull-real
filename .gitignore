@@ -4,3 +4,26 @@ node_modules/
 __pycache__/
 *.py[cod]
 *.pt
+build/
+dist/
+*.spec
+# Local media inputs and sample footage should stay outside the source repo.
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.tif
+*.tiff
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.mkv
+*.MKV
+*.avi
+*.AVI
+*.m4v
+*.M4V
+*.webm
+*.WEBM
+!tests/fixtures/**

@@ -8,6 +8,7 @@ SmartCull is a Python FastAPI media-culling backend with a vanilla JavaScript UI
 - Electron: `npm start`; dummy desktop mode: `npm run start:dummy`.
 - Browser mode: set `SMARTCULL_WEB=1` when launching `run.py`.
 - Python tests: `python -m pytest tests`.
+- Windows installer: install PyInstaller in `.venv`, then run `npm run dist:win` (requires the real-engine dependencies).
 
 ## Implementation notes
 - API routes live in `smartcull/api/`; engine implementations and media analysis live in `smartcull/engine/`.

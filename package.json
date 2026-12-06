@@ -6,9 +6,40 @@
   "main": "electron/main.js",
   "scripts": {
     "start": "node electron/launch.js",
-    "start:dummy": "node electron/launch.js --dummy"
+    "start:dummy": "node electron/launch.js --dummy",
+    "build:backend": ".venv\\Scripts\\python.exe scripts/build_backend.py",
+    "dist:win": "npm run build:backend && electron-builder --win nsis --x64"
   },
   "devDependencies": {
-    "electron": "^45.6.1"
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.smartcull.ai",
+    "productName": "SmartCull AI",
+    "asar": true,
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/backend-dist",
+        "to": "backend"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "SmartCull-AI-Setup-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   }
 }

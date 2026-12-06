@@ -12,12 +12,15 @@ npm install                                               # Electron desktop she
 
 npm run start:dummy                                       # Electron GUI + dummy engine (no models, instant)
 npm start                                                 # Electron GUI + real engine (needs requirements-real.txt)
+# Windows installer (Electron + bundled real-engine backend): npm run dist:win
 # Or launch via Python (automatically opens Electron if installed; use SMARTCULL_WEB=1 for browser mode):
 SMARTCULL_DUMMY=1 python run.py                           # PowerShell: $env:SMARTCULL_DUMMY=1; python run.py
 
 pip install -r requirements-real.txt                      # + torch, transformers, sentencepiece, ultralytics, insightface, onnxruntime
 python run.py                                             # Electron GUI + real engine
 ```
+
+To build the Windows installer on GitHub, push these files and run **Build Windows installer** from the repository's Actions tab. Download the `SmartCull-AI-Windows-Installer` artifact from the completed run. The installer includes the Python backend and YOLO models; Hugging Face model weights are downloaded when first needed.
 Backend env vars: `SMARTCULL_PORT`, `SMARTCULL_HOST`, `SMARTCULL_NO_BROWSER=1`, `SMARTCULL_WEB=1`. API docs at `/docs`.
 Needs `ffmpeg` on PATH to cut clips. Cache/settings live in `~/.smartcull` (override with `SMARTCULL_HOME`).
 

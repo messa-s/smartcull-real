@@ -65,17 +65,38 @@ async function waitForBackend(url, timeoutMs = 30000) {
 }
 
 function startBackend(port) {
-  const py = findPython();
+  const packagedBackend = app.isPackaged
+    ? path.join(process.resourcesPath, "backend", "smartcull-backend", "smartcull-backend.exe")
+    : null;
+  if (packagedBackend && !fs.existsSync(packagedBackend)) {
+    throw new Error(`Packaged SmartCull backend is missing: ${packagedBackend}`);
+  }
+  const command = packagedBackend || findPython();
+  const args = packagedBackend ? [] : ["-m", "smartcull.api.server"];
+  let cwd = ROOT;
+  if (packagedBackend) {
+    cwd = path.join(app.getPath("userData"), "models");
+    fs.mkdirSync(cwd, { recursive: true });
+    const bundledModels = path.join(process.resourcesPath, "backend", "models");
+    for (const name of ["yolov8n.pt", "yolov8n-pose.pt"]) {
+      const source = path.join(bundledModels, name);
+      const target = path.join(cwd, name);
+      if (fs.existsSync(source) && !fs.existsSync(target)) fs.copyFileSync(source, target);
+    }
+  }
   const env = {
     ...process.env,
     SMARTCULL_HOST: "127.0.0.1",
     SMARTCULL_PORT: String(port),
     SMARTCULL_NO_BROWSER: "1",
+    ...(packagedBackend && !process.env.SMARTCULL_HOME
+      ? { SMARTCULL_HOME: path.join(app.getPath("userData"), "data") }
+      : {}),
     PYTHONUNBUFFERED: "1",
   };
   backendStderr = [];
-  backendProc = spawn(py, ["-m", "smartcull.api.server"], {
-    cwd: ROOT,
+  backendProc = spawn(command, args, {
+    cwd,
     env,
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
