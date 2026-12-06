@@ -54,11 +54,15 @@ jobs:
           if (!(Test-Path $marker)) { throw "First-launch dependency install marker was not created" }
           "SMARTCULL_USER_DATA=$env:SMARTCULL_USER_DATA" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "SMARTCULL_HOME=$env:SMARTCULL_HOME" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "PYTHONPATH=$env:SMARTCULL_USER_DATA/python-packages;$PWD/dist/win-unpacked/resources/backend/app" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Verify installed dependencies and CPU fallback on the bundled Python
         shell: pwsh
         run: |
+          $target = Join-Path $env:RUNNER_TEMP "smartcull-user-data/python-packages"
+          $appSource = Join-Path $PWD "dist/win-unpacked/resources/backend/app"
+          $env:PYTHONPATH = "$target;$appSource"
+          Write-Host "Checking packages from $target"
+          if (!(Test-Path (Join-Path $target "onnxruntime"))) { throw "ONNX Runtime was not installed by first-launch setup" }
           @'
           import onnxruntime, torch
           assert torch.version.cuda, f"Expected CUDA-enabled PyTorch, got {torch.__version__}"
@@ -70,4 +74,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run real model, API, review, and export integration with generated photos and videos
-        run: dist/win-unpacked/resources/backend/python/python.exe tests/real_engine_smoke.py
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP "smartcull-user-data/python-packages"
+          $appSource = Join-Path $PWD "dist/win-unpacked/resources/backend/app"
+          $env:PYTHONPATH = "$target;$appSource"
+          & "dist/win-unpacked/resources/backend/python/python.exe" tests/real_engine_smoke.py
