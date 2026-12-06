@@ -23,14 +23,17 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
+          python-version: "3.12"
 
       - name: Create build environment
         shell: pwsh
         run: |
           python -m venv .venv
           .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
           .\.venv\Scripts\python.exe -m pip install -r requirements-real.txt PyInstaller
+          .\.venv\Scripts\python.exe -m pip uninstall -y onnxruntime
+          .\.venv\Scripts\python.exe -m pip install "onnxruntime-gpu[cuda,cudnn]"
           npm ci
 
       - name: Build installer
